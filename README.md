@@ -20,9 +20,9 @@ The source defaults are intentionally conservative:
 - `RiskPerTradePct = 0.25` (about $25 initial risk per trade on $10,000 equity)
 - `MaxDailyLossPct = 1.50` (safety stop near $150 below the day's starting equity)
 - `MaxAccountDrawdownPct = 10.0`
-- `MaxTradesPerDay = 4`
+- `MaxTradesPerDay = 0` (unlimited qualifying entries; daily loss controls still apply)
 - one open EA position per chart symbol
-- no daily profit ceiling
+- no daily profit ceiling or fixed trade-count ceiling
 
 Deriv offers instruments with different price scales, spreads, sessions, and contract behavior. Start on one instrument and confirm that `MaxSpreadPoints`, trading hours, minimum volume, stop distance, and backtest data are suitable for that exact symbol. The defaults should not be assumed suitable for every synthetic index, commodity, cryptocurrency, or FX pair.
 
@@ -51,7 +51,7 @@ A backtest can overstate performance. Do not optimize many parameters until the 
 
 ## Important behavior
 
-- The EA does not force trades or chase a dollar target.
+- The EA does not force trades or chase a dollar target. Unlimited trade count means it may take every qualifying new-bar signal, not that it opens orders continuously without a setup.
 - Profit is not capped; trades occur only when the configured setup appears.
 - It counts and manages only positions with its own magic number on the chart symbol.
 - It allows one EA position per symbol, so intraday and swing modes cannot fight each other.
@@ -62,4 +62,4 @@ A backtest can overstate performance. Do not optimize many parameters until the 
 
 ## Before any live use
 
-Keep `DemoAccountsOnly = true` throughout testing. Live use would require deliberately changing it to `false`, recompiling or changing the input, and accepting the financial risk yourself. There is no safe basis for doing that until the EA has credible out-of-sample and forward-demo evidence.
+Keep `DemoAccountsOnly = true` throughout testing. When testing is complete, open the EA's **Inputs** tab on the live chart and deliberately change `DemoAccountsOnly` to `false`; recompilation is not required. The protection exists to prevent accidentally attaching an unproven configuration to a live account. Only make that change after credible out-of-sample and forward-demo evidence, and begin with the smallest practical live size.

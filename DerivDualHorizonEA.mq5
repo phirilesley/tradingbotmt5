@@ -13,7 +13,7 @@ input ulong  MagicNumber               = 26121801;
 input double RiskPerTradePct           = 0.25;
 input double MaxDailyLossPct           = 1.50;
 input double MaxAccountDrawdownPct     = 10.0;
-input int    MaxTradesPerDay           = 4;
+input int    MaxTradesPerDay           = 0;       // 0 = unlimited; daily loss controls still apply
 input int    MaxSpreadPoints           = 50;
 input int    SlippagePoints            = 20;
 input bool   ClosePositionsOnSafetyStop= true;
@@ -284,7 +284,8 @@ int Signal(ENUM_TIMEFRAMES signalTF, ENUM_TIMEFRAMES trendTF)
 
 void TryOpen(int direction, ENUM_TIMEFRAMES timeframe, string mode)
 {
-   if(direction == 0 || HasOurPosition() || TradesOpenedToday() >= MaxTradesPerDay)
+   if(direction == 0 || HasOurPosition() ||
+      (MaxTradesPerDay > 0 && TradesOpenedToday() >= MaxTradesPerDay))
       return;
 
    MqlTick tick;
