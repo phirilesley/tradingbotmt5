@@ -1,4 +1,13 @@
-# Deriv Dual-Horizon MT5 Expert Advisor
+# MT5 Trading Bot Research Project
+
+This repository now contains two compiled Expert Advisors and their editable source:
+
+- `DerivDualHorizonEA`: the original EMA/RSI dual-horizon trend bot.
+- `StructureSpikeConfluenceEA`: Bot 1 of the three-bot plan, using transparent structure, pullback, M/W pattern, and spike/rejection confluence. See `BOT1_STRATEGY.md`.
+
+Both bots are experimental and demo-first. Neither guarantees profit.
+
+## Deriv Dual-Horizon EA
 
 This is a demo-first MetaTrader 5 Expert Advisor for one symbol at a time. It combines:
 
