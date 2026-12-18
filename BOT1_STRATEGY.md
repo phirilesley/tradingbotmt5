@@ -1,41 +1,22 @@
-# Bot 1: Structure and Spike Confluence
+# Bot 1 · Structure and spike confirmation
 
-This is a clean-room strategy inspired only by the visible concepts suggested by the supplied filenames. It does not copy, decode, call, or bypass licensing on third-party EX5 binaries.
+Version 2 uses price and time data from MT5. It has no dependency on downloaded indicators, licence keys, DLLs or outside services. It is an independent interpretation of the indicator names. It cannot establish what the original compiled files do.
 
-## Signal score
+## Entries
 
-On each completed signal-timeframe candle, the EA independently scores buys and sells:
+1. Use the last closed H1 candle versus its 200 EMA to set direction for M15 signals. Choosing H1 signals moves the trend filter to H4.
+2. Calculate ATR as the simple mean of the 14 true ranges preceding the signal. A signal spanning more than 3 ATR or opening more than 1 ATR away from the previous close is rejected.
+3. Require a candle closing in the chosen direction, at least 1 ATR wide and in the final 30% of its range. It must have either a rejection wick at least 1.5 times its body, or a range of at least 1.8 ATR with a body of at least 55% of that range.
+4. Require at least one of the following confirmations.
+   - The close is within 0.45 ATR of the relevant 50-bar boundary, on the intact side.
+   - The earlier high and low are in the correct order for a 61.8% to 78.6% retracement.
+   - Two swings within 0.45 ATR and separated by at least five bars form a double top or bottom. Both pivots require three closed neighbours on each side. The most recent pivot must be within 12 bars. The intervening move must be at least 1 ATR from both extremes. Require the first close through the intervening high or low without a later invalidating pivot breach before the signal.
+5. Run the execution and account checks in [the shared engine](GuardedEngine.mqh).
 
-1. Price direction relative to the higher-timeframe 200 EMA.
-2. Proximity to recent support or resistance.
-3. Confirmed pivot-based double bottom or double top.
-4. Position inside a 61.8%-78.6% retracement zone of the recent range.
-5. Large directional candle or rejection wick relative to ATR.
+This replaces the old three-point score. A candle that has already spiked provides evidence about that candle only. It says nothing certain about the next spike.
 
-The default entry requires at least three aligned conditions, a higher buy score than sell score (or vice versa), and agreement with the 200 EMA trend. Rules use closed candles only.
+## Instruments
 
-## Intended configurations
+Boom 300, 500 and 1000 Index allow buys only. Crash 300, 500 and 1000 Index allow sells only. The synthetic path has no clock or economic calendar restriction. FX and metal charts use two-way entries with the shared session and calendar rules. Each instance reads one chart.
 
-- Forex/metals research: `BIAS_BOTH`, M15 signals, H1 trend.
-- Boom research: `BIAS_BUY_ONLY`; symbol-specific backtesting is mandatory.
-- Crash research: `BIAS_SELL_ONLY`; symbol-specific backtesting is mandatory.
-
-These Boom/Crash direction presets are research hypotheses, not evidence that spikes can be predicted.
-
-## Safety defaults
-
-- Demo accounts only until the input is deliberately disabled.
-- 0.25% equity risk per trade.
-- 1.5% daily equity loss stop.
-- 10% peak-equity drawdown stop.
-- No profit ceiling and no fixed daily trade ceiling.
-- One EA position per chart symbol.
-- ATR-based initial stop, take-profit, break-even and trailing stop.
-
-## Known limitations
-
-- This is version 1 and has not yet passed a Deriv historical backtest.
-- Recent-range support/resistance and OTE are deliberately simple and transparent.
-- Double-top/bottom detection confirms pivots after `SwingWing` bars, so it is delayed by design rather than repainting an unconfirmed pivot.
-- There is no economic-news filter yet.
-- Spread limits are points, not pips, and must be configured for each exact Deriv symbol.
+Deriv [cautions against relying on indicators for most synthetic indices](https://deriv.com/markets/derived-indices/synthetic-indices). Treat every symbol as an experiment. See [test results and limitations](RESULTS.md) before considering any demo automation.
