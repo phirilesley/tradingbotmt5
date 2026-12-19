@@ -6,7 +6,7 @@ input group "Execution"
 #ifdef CLASSIC_RULES
 const int StrategyMode=0;
 #else
-input int StrategyMode=0; // 0 Auto, 1 Original aligned, 2 Breakout, 3 Reversal
+input int StrategyMode=0; // 0 Auto, 1 Original aligned, 2 Breakout, 3 Reversal, 4 Small moves
 #endif
 input bool SignalsOnly=true;             // Alerts on charts. Tester always simulates orders.
 
@@ -27,10 +27,62 @@ const ulong regimeMagic=26121804;
 ulong eaMagic;
 string regime="Waiting",decision="Waiting for first closed candle";
 datetime checkedAt=0;
+int rejectDay=-1, rejects=0;
+string fit="Waiting for closed bars";
+double fees=0;
+bool sampled=false;
+
+// Use the largest observed one-way charge doubled. Require both sides
+// of one position in this account and symbol, otherwise keep the reserve.
+double FeeRate(string symbol)
+{
+   if(tester || !HistorySelect(TimeCurrent()-30*86400,TimeCurrent())) return CostReservePerLot;
+   double rate=0;
+   ulong closed=0;
+   bool paired=false;
+   for(int i=HistoryDealsTotal()-1;i>=0;i--)
+   {
+      ulong key=HistoryDealGetTicket(i);
+      if(key==0 || HistoryDealGetString(key,DEAL_SYMBOL)!=symbol) continue;
+      double vol=HistoryDealGetDouble(key,DEAL_VOLUME);
+      if(vol<=0) continue;
+      rate=MathMax(rate,2*(MathAbs(HistoryDealGetDouble(key,DEAL_COMMISSION))+
+                             MathAbs(HistoryDealGetDouble(key,DEAL_FEE)))/vol);
+      ulong pos=(ulong)HistoryDealGetInteger(key,DEAL_POSITION_ID);
+      long leg=HistoryDealGetInteger(key,DEAL_ENTRY);
+      if(leg==DEAL_ENTRY_OUT) closed=pos;
+      if(leg==DEAL_ENTRY_IN && closed!=0 && closed==pos) paired=true;
+   }
+   if(symbol==_Symbol) sampled=paired;
+   return paired ? rate : MathMax(rate,CostReservePerLot);
+}
+
+string Ledger()
+{
+   datetime now=TimeCurrent();
+   if(!HistorySelect((datetime)((now/86400)*86400),now)) return "History unavailable";
+   double gains=0,losses=0;
+   for(int i=0;i<HistoryDealsTotal();i++)
+   {
+      ulong key=HistoryDealGetTicket(i);
+      if(key==0 || (ulong)HistoryDealGetInteger(key,DEAL_MAGIC)!=eaMagic ||
+         HistoryDealGetString(key,DEAL_SYMBOL)!=_Symbol) continue;
+      double amount=HistoryDealGetDouble(key,DEAL_PROFIT)+HistoryDealGetDouble(key,DEAL_SWAP)
+         +HistoryDealGetDouble(key,DEAL_COMMISSION)+HistoryDealGetDouble(key,DEAL_FEE);
+      gains+=MathMax(amount,0);
+      losses+=MathMin(amount,0);
+   }
+   return StringFormat("Today USD  +%.2f   losses %.2f   net %.2f   rejected bars %d",
+      gains,losses,gains+losses,rejectDay==(int)(now/86400)?rejects:0);
+}
+
 string Reason(int code)
 {
    switch(code)
    {
+      case 4:return "Shallow pullback";
+      case 5:return "Short range reversal";
+      case -9:return "No small move";
       case -1:return "Volatility or price gap outside limits";
       case -2:return "Hourly trend conflicts with allowed direction";
       case -3:return "Original pattern absent or against trend";
@@ -289,7 +341,7 @@ bool Portfolio(datetime now,double &risk)
       if((buy ? mark<=sl : mark>=sl) ||
          !OrderCalcProfit(buy?ORDER_TYPE_BUY:ORDER_TYPE_SELL,sym,lots,mark,buy?sl-slip:sl+slip,pnl) ||
          !MathIsValidNumber(pnl) || pnl>=0) return false;
-      risk+=-pnl+CostReservePerLot*lots;
+      risk+=-pnl+FeeRate(sym)*lots;
    }
    return true;
 }
@@ -385,7 +437,9 @@ bool ReadSetup(Frame &f,int &side,double &atr,int &which,double &lastClose)
    if(bias!=0 && side!=bias) side=0;
    decision=side==0 ? "No aligned "+EnumToString(f.tf)+" pattern" : "Confirmed "+EnumToString(f.tf)+" setup";
 #else
-   which=Candidate(b,bias,direction,fast,slow,atr,StrategyMode);
+   if(StrategyMode==4)
+      which=bias!=0 && bias!=direction ? -2 : SmallMove(b,direction,fast,slow,atr);
+   else which=Candidate(b,bias,direction,fast,slow,atr,StrategyMode);
    decision=Reason(which);
    side=which>0 ? direction : 0;
 #endif
@@ -414,7 +468,7 @@ void Manage(datetime now)
       double mark=side>0 ? q.bid : q.ask;
       double gain=0;
       if(mark==open || !OrderCalcProfit(side>0?ORDER_TYPE_BUY:ORDER_TYPE_SELL,
-         _Symbol,PositionGetDouble(POSITION_VOLUME),open,mark,gain) || gain<2) continue;
+         _Symbol,PositionGetDouble(POSITION_VOLUME),open,mark,gain) || gain<1.5) continue;
       double scale=gain/MathAbs(mark-open);
       double next=PriceGrid(DollarStop(side,open,mark,sl,scale),side<0);
       if(side*(tp-mark)<MinDistance()) continue;
@@ -453,17 +507,17 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
    ENUM_ORDER_TYPE type=side>0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
    if(!OrderCalcProfit(type,_Symbol,1.0,entry+side*slip,stop-side*slip,pnl) ||
       !MathIsValidNumber(pnl) || pnl>=0) { Report("Cannot estimate risk."); return; }
-   double lots=NormalizeDouble(RoundLots(allowed,-pnl+CostReservePerLot,
+   double lots=NormalizeDouble(RoundLots(allowed,-pnl+fees,
       SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN),SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MAX),
       SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP)),8);
    if(lots<=0)
    {
-      double minimumRisk=(-pnl+CostReservePerLot)*SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+      double minimumRisk=(-pnl+fees)*SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
       Report(StringFormat("Minimum size risks $%.2f vs $%.2f allowed",minimumRisk,allowed));
       return;
    }
    double margin=0;
-   if(lots<=0 || (-pnl+CostReservePerLot)*lots>allowed ||
+   if(lots<=0 || (-pnl+fees)*lots>allowed ||
       !OrderCalcMargin(type,_Symbol,lots,entry,margin) || margin<=0 ||
       margin>AccountInfoDouble(ACCOUNT_MARGIN_FREE)*0.20)
    { Report("Size below minimum or margin check failed."); return; }
@@ -476,7 +530,7 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
    string label=StringFormat("EA%d %s rule%d",BOT,f.tf==PERIOD_H1 ? "H1" : "M15",which);
    string message=StringFormat("%s %s %s %.8f lots SL %.*f TP %.*f, budget %.2f",
       _Symbol,label,side>0?"BUY":"SELL",lots,_Digits,stop,_Digits,target,allowed);
-   if(ObserveOnly()) { Report("Signal only "+message); return; }
+   if(ObserveOnly()) { rejects--; Report("Signal only "+message); return; }
    if(!CanSend() || !broker.SetTypeFillingBySymbol(_Symbol) || PositionSelect(_Symbol)) { Report("Permissions, execution policy or open position"); return; }
 
    // Consume before send. Never blindly resubmit an ambiguous transaction.
@@ -500,14 +554,14 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
    double actual=PositionGetDouble(POSITION_VOLUME);
    if(!OrderCalcProfit(type,_Symbol,actual,PositionGetDouble(POSITION_PRICE_OPEN),
       PositionGetDouble(POSITION_SL)-side*slip,pnl) || !MathIsValidNumber(pnl) ||
-      pnl>=0 || -pnl+actual*CostReservePerLot>allowed+0.001)
+      pnl>=0 || -pnl+actual*fees>allowed+0.001)
    {
       Report("Fill outside budget. Emergency stop.");
       SetEmergency(1);
       Flatten();
       return;
    }
-   Report("Filled "+message);
+   rejects--; Report("Filled "+message);
 }
 
 void Evaluate(Frame &f,datetime now)
@@ -519,6 +573,24 @@ void Evaluate(Frame &f,datetime now)
    if(!ReadSetup(f,side,atr,which,close)) { Report("Waiting for closed candles."); return; }
    f.consumed=bar;
    checkedAt=bar;
+   int today=(int)(bar/86400);
+   if(today!=rejectDay) { rejects=0; rejectDay=today; }
+   rejects++;
+   sampled=false;
+   fees=FeeRate(_Symbol);
+   MqlTick quote;
+   fit="No current quote";
+   if(FreshTick(_Symbol,now,quote))
+   {
+      int sign=bias!=0 ? bias : side!=0 ? side : 1;
+      double price=sign>0 ? quote.ask : quote.bid;
+      double sl=PriceGrid(price-sign*2*atr,sign<0);
+      double vol=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN),loss=0;
+      double slip=MaxDeviationPoints*_Point;
+      if(OrderCalcProfit(sign>0?ORDER_TYPE_BUY:ORDER_TYPE_SELL,_Symbol,vol,price+sign*slip,sl-sign*slip,loss))
+         fit=StringFormat("Minimum %.2f lots risks $%.2f | %s | fee/lot $%.2f %s",
+            vol,-loss+fees*vol,-loss+fees*vol>2?"Over cap":"Check filters",fees,sampled?"observed":"reserve");
+   }
    if(side==0) { Report(decision); Print("Bar ",TimeToString(bar)," ",regime," : ",decision); return; }
    if(!SessionAllows(now))
    {
@@ -559,7 +631,7 @@ int OnInit()
       AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
    { Print("Requires a USD hedging account. Demo protection or account check failed."); return INIT_FAILED; }
    if(!InstrumentAllowed()) { Print("Unsupported instrument ",_Symbol); return INIT_FAILED; }
-   if(StrategyMode<0 || StrategyMode>3 || RiskPerTradePct<=0 || RiskPerTradePct>0.10 || CostReservePerLot<0 ||
+   if(StrategyMode<0 || StrategyMode>4 || RiskPerTradePct<=0 || RiskPerTradePct>0.10 || CostReservePerLot<0 ||
       MaxDeviationPoints<0 || MaxDeviationPoints>100 || ExtraSpreadPointsCap<0 ||
       StartHour<0 || EndHour>24 || EndHour<=StartHour || NewsWindowMinutes<1 ||
       NewsWindowMinutes>240 || (SignalTimeframe!=PERIOD_M15 && SignalTimeframe!=PERIOD_H1))
@@ -618,7 +690,7 @@ void OnTimer()
       "\nEquity $",DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY),2),
       "    Risk up to $2   Daily stop up to $10   Peak stop 5%",
       "\nDay equity change   ",ObserveOnly()?"Watch only":DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY)-equityAtOpen,2),
-      "    Daily goal $10 (no cap)");
+      "    Daily goal $10 (no cap)","\n",Ledger(),"\n",fit);
 }
 
 void OnTick()

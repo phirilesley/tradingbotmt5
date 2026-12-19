@@ -31,7 +31,20 @@ test('gross break-even and trailing do not loosen stops',()=>{
     const stop=100-2*d;
     assert.equal(api.DollarStop(d,100,100+d,stop,1),stop);
     assert.equal(api.DollarStop(d,100,100+2*d,stop,1),100);
-    assert.equal(api.DollarStop(d,100,100+3*d,stop,1),100+1.5*d);
+    assert.equal(api.DollarStop(d,100,100+3*d,stop,1),100+1.75*d);
     assert.equal(api.DollarStop(d,100,100+3*d,100+2*d,1),100+2*d);
   }
+});
+
+test('earlier stop and shallow entries on both sides',()=>{
+ for(const d of [1,-1]){
+   assert.equal(api.DollarStop(d,100,100+1.5*d,100-d,1),100);
+   assert.equal(api.DollarStop(d,100,100+2.5*d,100-d,1),100+1.25*d);
+   const b=Array.from({length:52},(_,i)=>({open:100,high:100.4,low:99.6,close:100-i*.01*d}));
+   b[0].close=100+.3*d;
+   assert.equal(api.SmallMove(b,d,100,100-d,1),4);
+   b[21].close=b[1].close;
+   b[0].high=101;b[0].low=99;
+   assert.equal(api.SmallMove(b,d,100+d,100,1),5);
+ }
 });

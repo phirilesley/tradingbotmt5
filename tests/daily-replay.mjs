@@ -32,7 +32,8 @@ function replay(info,bot,start,end,multiplier) {
   const minSpread = synthetic ? 1 : symbol.startsWith('EURUSD') ? 11 : 18;
   const adjust = (p,up) => (up ? Math.ceil(p/tick) : Math.floor(p/tick))*tick;
   // In the fee sensitivity run the EA still sizes with its USD 10 reserve.
-  const cost = multiplier===1 ? 0 : 10;
+  const reserve=multiplier===3 ? 0 : 10;
+  const cost = multiplier===2 ? 10 : 0;
   const slip = 2*point;
   let balance=10000,peak=balance,dayStart=balance,halt=0,day=-1,drawdown=0;
   let trades=0,wins=0,grossWin=0,grossLoss=0,skipped=0,pos=null,h=0;
@@ -72,7 +73,7 @@ function replay(info,bot,start,end,multiplier) {
       let rule;
       if(bot>=5) {
         const bias=synthetic?(symbol.startsWith('Boom')?1:-1):0;
-        rule=api.Candidate(history,bias,trend,ref.fast,ref.slow,atr,bot-5)>0?trend:0;
+        rule=bot===9 ? (api.SmallMove(history,trend,ref.fast,ref.slow,atr)>0?trend:0) : api.Candidate(history,bias,trend,ref.fast,ref.slow,atr,bot-5)>0?trend:0;
       } else if(bot>=4){
         const old=history[1];
         rule=trend*(old.fast-old.slow)<=0 && trend*(ref.fast-ref.slow)>0 &&
@@ -84,7 +85,7 @@ function replay(info,bot,start,end,multiplier) {
         const quoted=dir>0 ? c.open+spread : c.open;
         const stop=adjust(quoted-dir*2*atr,dir<0);
         
-        const perLot=(Math.abs(quoted-stop)+20*point)*contract+10;
+        const perLot=(Math.abs(quoted-stop)+20*point)*contract+reserve;
         const lots=api.RoundLots(api.RemainingBudget(equity,dayStart,peak,0,.10),perLot,minimum,maximum,step);
         const target=lots>0 ? adjust(quoted+dir*5/(lots*contract),dir>0) : 0;
         const minDistance=info.stopPoints*point+tick;
@@ -108,16 +109,16 @@ function replay(info,bot,start,end,multiplier) {
     drawdown=Math.max(drawdown,1-balance/peak);
   }
   const f=x=>Number(x.toFixed(2));
-  return {best:f(Math.max(0,...daily.values())),worst:f(Math.min(0,...daily.values())),days:(to-from)/86400,hit:[...daily.values()].filter(x=>x>=10).length,red:[...daily.values()].filter(x=>x<0).length,quiet:(to-from)/86400-daily.size,symbol,bot,tf:hourly?'H1':'M15',start,end,multiplier,cost,trades,wins,net:f(balance-10000),
+  return {reserve,best:f(Math.max(0,...daily.values())),worst:f(Math.min(0,...daily.values())),days:(to-from)/86400,hit:[...daily.values()].filter(x=>x>=10).length,red:[...daily.values()].filter(x=>x<0).length,quiet:(to-from)/86400-daily.size,symbol,bot,tf:hourly?'H1':'M15',start,end,multiplier,cost,trades,wins,net:f(balance-10000),
     sampledDDpct:f(drawdown*100),factor:grossLoss ? f(grossWin/grossLoss) : null,skipped};
 }
 let count=0;
 for await (const line of createInterface({ input:process.stdin })) {
   const info=JSON.parse(line);
   for(const name of ['h4','h1','m15']) if(info[name]) info[name]=series(info[name]);
-  for(const bot of info.symbol.endsWith(' Index') ? [1,5] : [1,2,3,4,4.5,5])
+  for(const bot of info.symbol.endsWith(' Index') ? [1,5,9] : [1,2,3,4,4.5,5,9])
     for(const [start,end] of [['2025-01-01','2026-01-01'],['2026-01-01','2026-12-18']])
-      if(!info.symbol.endsWith("micro") || start==="2026-01-01") for(const multiplier of [1,2]) console.log(JSON.stringify(replay(info,bot,start,end,multiplier)));
+      if(!info.symbol.endsWith("micro") || start==="2026-01-01") for(const multiplier of [1,2,3]) console.log(JSON.stringify(replay(info,bot,start,end,multiplier)));
   count++;
 }
 assert.equal(count,2);

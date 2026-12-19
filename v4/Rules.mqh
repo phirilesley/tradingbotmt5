@@ -232,8 +232,23 @@ double DollarStop(int side,double entry,double mark,double previous,double scale
 {
    if(scale<=0) return previous;
    double gain=side*(mark-entry)*scale;
-   if(gain<2) return previous;
-   double protect=gain>=3 ? gain-1.5 : 0;
+   if(gain<1.5) return previous;
+   double protect=gain>=2.5 ? gain-1.25 : 0;
    double proposed=entry+side*protect/scale;
    return side>0 ? MathMax(previous,proposed) : MathMin(previous,proposed);
+}
+
+// Only the optional adaptive mode uses these smaller moves.
+int SmallMove(BAR_SET,int trend,double fast,double slow,double atr)
+{
+   int state=MarketState(b,atr);
+   if(!state || trend==0 || trend*(b[0].close-b[0].open)<0.2*atr) return -5;
+   double edge=trend>0 ? b[0].low : b[0].high;
+   double recovery=trend*(b[0].close-fast);
+   if(state==1 && trend*(fast-slow)>0 && trend*(edge-fast)<=0 &&
+      trend*(edge-fast)>=-0.5*atr && recovery>0 && recovery<=0.6*atr) return 4;
+   double prior=trend>0 ? b[1].low : b[1].high;
+   for(int i=2;i<=5;i++) prior=trend>0 ? MathMin(prior,b[i].low) : MathMax(prior,b[i].high);
+   if(state==2 && trend*(edge-prior)<0 && trend*(b[0].close-prior)>0 && recovery<0) return 5;
+   return -9;
 }
