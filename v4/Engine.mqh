@@ -17,7 +17,7 @@ input int ExtraSpreadPointsCap=0;        // 0 relies on relative spread filter
 input int StartHour=7;                   // Server time for FX and metals
 input int EndHour=21;
 input int NewsWindowMinutes=30;          // High importance, both sides of event
-input ENUM_TIMEFRAMES SignalTimeframe=PERIOD_M15; // Bot 1 and 3 only
+input ENUM_TIMEFRAMES SignalTimeframe=PERIOD_M15; // M1/M5 index, otherwise M15/H1
 
 CTrade broker;
 const ulong legacyMagic=26121801;
@@ -31,6 +31,9 @@ int rejectDay=-1, rejects=0;
 string fit="Waiting for closed bars";
 double fees=0;
 bool sampled=false;
+bool shortIndex=false;
+int quarterHandle=INVALID_HANDLE;
+input double IndexTargetUSD=4.0; // M1/M5 synthetic target, USD 3 to 6
 
 // Use the largest observed one-way charge doubled. Require both sides
 // of one position in this account and symbol, otherwise keep the reserve.
@@ -423,6 +426,24 @@ bool ReadSetup(Frame &f,int &side,double &atr,int &which,double &lastClose)
    int state=MarketState(b,atr);
    regime=(state==1?"Trend":state==2?"Range":state==3?"Mixed":"Unstable");
    regime+=direction>0?" / bullish":direction<0?" / bearish":" / neutral";
+   if(shortIndex)
+   {
+      double ema;
+      datetime stamps[];
+      if(BarsCalculated(quarterHandle)<52 || !ReadValue(quarterHandle,1,ema) ||
+         CopyTime(_Symbol,PERIOD_M15,0,52,stamps)!=52 ||
+         TimeCurrent()<stamps[51] || TimeCurrent()-stamps[51]>=900) return false;
+      for(int j=1;j<52;j++) if(stamps[j]-stamps[j-1]!=900) return false;
+      for(int j=1;j<52;j++) if(b[j-1].time-b[j].time!=PeriodSeconds(f.tf)) return false;
+      double last=iClose(_Symbol,PERIOD_M15,1);
+      if(last<=0 || ema<=0) return false;
+      int quarter=last>ema?1:last<ema?-1:0;
+      which=IndexEntry(b,bias,direction,quarter,atr);
+      side=which>0 ? bias : 0;
+      decision=which==7?"Six-bar break":which==6?"Recovery":which==-10?"No recovery or break":
+         which==-2?"M15 and H1 must agree with index direction":Reason(which);
+      return true;
+   }
 #ifdef CLASSIC_RULES
    if(BOT==CROSSOVER)
    {
@@ -468,9 +489,9 @@ void Manage(datetime now)
       double mark=side>0 ? q.bid : q.ask;
       double gain=0;
       if(mark==open || !OrderCalcProfit(side>0?ORDER_TYPE_BUY:ORDER_TYPE_SELL,
-         _Symbol,PositionGetDouble(POSITION_VOLUME),open,mark,gain) || gain<1.5) continue;
+         _Symbol,PositionGetDouble(POSITION_VOLUME),open,mark,gain) || gain<(shortIndex?1.0:1.5)) continue;
       double scale=gain/MathAbs(mark-open);
-      double next=PriceGrid(DollarStop(side,open,mark,sl,scale),side<0);
+      double next=PriceGrid(shortIndex?IndexStop(side,open,mark,sl,scale):DollarStop(side,open,mark,sl,scale),side<0);
       if(side*(tp-mark)<MinDistance()) continue;
       if(next<=0 || side*(next-sl)<0.5*SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE) ||
          side*(mark-next)<MinDistance()) continue;
@@ -489,7 +510,7 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
    MqlTick q;
    if(!FreshTick(_Symbol,now,q) || iTime(_Symbol,f.tf,0)!=bar || now-bar>60) { Report("Stale quote or entry window expired"); return; }
    double spread=q.ask-q.bid;
-   if(spread>atr*0.12 || (ExtraSpreadPointsCap>0 && spread>ExtraSpreadPointsCap*_Point) ||
+   if(spread>atr*(shortIndex?0.25:0.12) || (ExtraSpreadPointsCap>0 && spread>ExtraSpreadPointsCap*_Point) ||
       MathAbs(q.bid-lastClose)>atr*0.4)
    { Report("Wide spread or opening gap. Skipped."); return; }
    double equity=AccountInfoDouble(ACCOUNT_EQUITY);
@@ -524,10 +545,10 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
    double expected=0;
    if(!OrderCalcProfit(type,_Symbol,lots,entry,target,expected) || expected<=0)
    { Report("Cannot price USD target"); return; }
-   target=PriceGrid(entry+(target-entry)*5.0/expected,side>0);
+   target=PriceGrid(entry+(target-entry)*(shortIndex?IndexTargetUSD:5.0)/expected,side>0);
    if(target<=0 || side*(target-mark)<MinDistance())
    { Report("Target below minimum distance"); return; }
-   string label=StringFormat("EA%d %s rule%d",BOT,f.tf==PERIOD_H1 ? "H1" : "M15",which);
+   string label=StringFormat("EA%d %s rule%d",BOT,EnumToString(f.tf),which);
    string message=StringFormat("%s %s %s %.8f lots SL %.*f TP %.*f, budget %.2f",
       _Symbol,label,side>0?"BUY":"SELL",lots,_Digits,stop,_Digits,target,allowed);
    if(ObserveOnly()) { rejects--; Report("Signal only "+message); return; }
@@ -631,10 +652,18 @@ int OnInit()
       AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
    { Print("Requires a USD hedging account. Demo protection or account check failed."); return INIT_FAILED; }
    if(!InstrumentAllowed()) { Print("Unsupported instrument ",_Symbol); return INIT_FAILED; }
+   shortIndex=SignalTimeframe==PERIOD_M1 || SignalTimeframe==PERIOD_M5;
+   if(shortIndex)
+   {
+      if((_Symbol!="Boom 500 Index" && _Symbol!="Crash 500 Index") || !synthetic ||
+         StrategyMode!=0 || IndexTargetUSD<3 || IndexTargetUSD>6) return INIT_PARAMETERS_INCORRECT;
+      quarterHandle=iMA(_Symbol,PERIOD_M15,50,0,MODE_EMA,PRICE_CLOSE);
+      if(quarterHandle==INVALID_HANDLE) return INIT_FAILED;
+   }
    if(StrategyMode<0 || StrategyMode>4 || RiskPerTradePct<=0 || RiskPerTradePct>0.10 || CostReservePerLot<0 ||
       MaxDeviationPoints<0 || MaxDeviationPoints>100 || ExtraSpreadPointsCap<0 ||
       StartHour<0 || EndHour>24 || EndHour<=StartHour || NewsWindowMinutes<1 ||
-      NewsWindowMinutes>240 || (SignalTimeframe!=PERIOD_M15 && SignalTimeframe!=PERIOD_H1))
+      NewsWindowMinutes>240 || (!shortIndex && SignalTimeframe!=PERIOD_M15 && SignalTimeframe!=PERIOD_H1))
       return INIT_PARAMETERS_INCORRECT;
    uint hash=0;
    for(int i=0;i<StringLen(server);i++) hash=hash*31+StringGetCharacter(server,i);
@@ -659,6 +688,7 @@ int OnInit()
 void OnDeinit(const int reason)
 {
    EventKillTimer();
+   if(quarterHandle!=INVALID_HANDLE) IndicatorRelease(quarterHandle);
    ReleaseFrame(mainFrame);
    if(BOT==CROSSOVER) ReleaseFrame(secondFrame);
    Comment("");

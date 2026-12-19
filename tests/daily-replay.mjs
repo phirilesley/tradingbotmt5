@@ -22,14 +22,15 @@ function series(rows) {
 
 // Only closed bars are visible when generating entries. SL takes priority
 // when both exit prices are touched. Stop changes take effect on the next bar.
-function replay(info,bot,start,end,multiplier) {
+function replay(info,bot,start,end,multiplier,frame=null,early=false) {
   const {point,contract,minimum,maximum,step,tick,symbol} = info;
   const hourly = bot===2 || bot===4.5;
-  const candles = hourly ? info.h1 : info.m15;
+  let quarter=0;
+  const candles = frame ? info[frame] : hourly ? info.h1 : info.m15;
   const higher = hourly ? info.h4 : info.h1;
   const seconds = hourly ? 14400 : 3600;
   const synthetic=symbol.endsWith(' Index');
-  const minSpread = synthetic ? 1 : symbol.startsWith('EURUSD') ? 11 : 18;
+  const minSpread = frame ? info.floorSpread : synthetic ? 1 : symbol.startsWith('EURUSD') ? 11 : 18;
   const adjust = (p,up) => (up ? Math.ceil(p/tick) : Math.floor(p/tick))*tick;
   // In the fee sensitivity run the EA still sizes with its USD 10 reserve.
   const reserve=multiplier===3 ? 0 : 10;
@@ -68,10 +69,16 @@ function replay(info,bot,start,end,multiplier) {
     halt=api.HaltLevel(equity,dayStart,peak,halt,today!==day);
     day=today;
     if(halt && pos) exit(mark-pos.dir*slip,t);
-    if(!pos && !halt && (synthetic || (hour>=7 && hour<21 && date.getUTCDay()%6!==0)) &&
+    if(!pos && !halt && (!frame || t-history[51].time===52*(frame==="m1"?60:300)) && (synthetic || (hour>=7 && hour<21 && date.getUTCDay()%6!==0)) &&
        (!losses.length || t-losses.at(-1)>=1800) && (losses.length<3 || t-losses.at(-3)>7200)) {
       let rule;
-      if(bot>=5) {
+      if(frame){
+        while(quarter+1<info.m15.length && info.m15[quarter+1].time+900<=t) quarter++;
+        const q=info.m15[quarter];
+        const side=symbol.startsWith('Boom')?1:-1;
+        assert.ok(quarter>=50 && q.time+900<=t && t-q.time<1800 && t-higher[h].time<7200);
+        rule=api.IndexEntry(history,side,trend,Math.sign(q.close-q.slow),atr)>0?side:0;
+      } else if(bot>=5) {
         const bias=synthetic?(symbol.startsWith('Boom')?1:-1):0;
         rule=bot===9 ? (api.SmallMove(history,trend,ref.fast,ref.slow,atr)>0?trend:0) : api.Candidate(history,bias,trend,ref.fast,ref.slow,atr,bot-5)>0?trend:0;
       } else if(bot>=4){
@@ -81,13 +88,13 @@ function replay(info,bot,start,end,multiplier) {
       } else rule=signal(history,bot,trend,ref.fast,ref.slow);
       const dir=Math.sign(rule);
       const biasOK=!synthetic || dir===(symbol.startsWith('Boom') ? 1 : -1);
-      if(dir && biasOK && spread<=atr*.12 && Math.abs(c.open-ref.close)<=atr*.4) {
+      if(dir && biasOK && spread<=atr*(frame ? 0.25 : 0.12) && Math.abs(c.open-ref.close)<=atr*.4) {
         const quoted=dir>0 ? c.open+spread : c.open;
         const stop=adjust(quoted-dir*2*atr,dir<0);
         
         const perLot=(Math.abs(quoted-stop)+20*point)*contract+reserve;
         const lots=api.RoundLots(api.RemainingBudget(equity,dayStart,peak,0,.10),perLot,minimum,maximum,step);
-        const target=lots>0 ? adjust(quoted+dir*5/(lots*contract),dir>0) : 0;
+        const target=lots>0 ? adjust(quoted+dir*(frame?4:5)/(lots*contract),dir>0) : 0;
         const minDistance=info.stopPoints*point+tick;
         if(lots>0 && dir*(target-quoted)+spread>=minDistance && (quoted-stop)*dir-spread>=minDistance) pos={dir,lots,entry:quoted+dir*slip,stop,target};
         else skipped++;
@@ -103,19 +110,28 @@ function replay(info,bot,start,end,multiplier) {
     else if(dir*(best-target)>=0) exit(target,t);
     else if(t===sample.at(-1).time) exit(close-dir*slip,t);
     else {
-      const next=adjust(api.DollarStop(dir,entry,close,stop,lots*contract),dir<0);
+      const next=adjust((early?api.IndexStop:api.DollarStop)(dir,entry,close,stop,lots*contract),dir<0);
       if((target-close)*dir>=info.stopPoints*point+tick && (close-next)*dir>=info.stopPoints*point+tick && (next-stop)*dir>=tick*.5) pos.stop=next;
     }
     drawdown=Math.max(drawdown,1-balance/peak);
   }
   const f=x=>Number(x.toFixed(2));
-  return {reserve,best:f(Math.max(0,...daily.values())),worst:f(Math.min(0,...daily.values())),days:(to-from)/86400,hit:[...daily.values()].filter(x=>x>=10).length,red:[...daily.values()].filter(x=>x<0).length,quiet:(to-from)/86400-daily.size,symbol,bot,tf:hourly?'H1':'M15',start,end,multiplier,cost,trades,wins,net:f(balance-10000),
+  return {reserve,best:f(Math.max(0,...daily.values())),worst:f(Math.min(0,...daily.values())),days:(to-from)/86400,hit:[...daily.values()].filter(x=>x>=10).length,red:[...daily.values()].filter(x=>x<0).length,quiet:(to-from)/86400-daily.size,symbol,bot,early,tf:frame??(hourly?'H1':'M15'),start,end,multiplier,cost,trades,wins,net:f(balance-10000),
     sampledDDpct:f(drawdown*100),factor:grossLoss ? f(grossWin/grossLoss) : null,skipped};
 }
 let count=0;
 for await (const line of createInterface({ input:process.stdin })) {
   const info=JSON.parse(line);
-  for(const name of ['h4','h1','m15']) if(info[name]) info[name]=series(info[name]);
+  for(const name of ['h4','h1','m15','m5','m1']) if(info[name]) info[name]=series(info[name]);
+  if(info.m1){
+    for(const frame of ['m1','m5']){
+      for(const [i,c] of info[frame].entries()) if(i) assert.ok(c.time>info[frame][i-1].time && c.time-info[frame][i-1].time<=7200);
+      for(const multiplier of [1,3]) for(const early of [false,true])
+        console.log(JSON.stringify(replay(info,10,'2026-11-19','2026-12-19',multiplier,frame,early)));
+    }
+    count++;
+    continue;
+  }
   for(const bot of info.symbol.endsWith(' Index') ? [1,5,9] : [1,2,3,4,4.5,5,9])
     for(const [start,end] of [['2025-01-01','2026-01-01'],['2026-01-01','2026-12-18']])
       if(!info.symbol.endsWith("micro") || start==="2026-01-01") for(const multiplier of [1,2,3]) console.log(JSON.stringify(replay(info,bot,start,end,multiplier)));

@@ -48,3 +48,17 @@ test('earlier stop and shallow entries on both sides',()=>{
    assert.equal(api.SmallMove(b,d,100+d,100,1),5);
  }
 });
+test('index entries need both closed trends and respect side',()=>{
+ for(const d of [1,-1]){
+   const b=Array.from({length:52},()=>({open:100,high:100.5,low:99.5,close:100}));
+   b[0]={open:100,high:101,low:99,close:100+.7*d};
+   assert.equal(api.IndexEntry(b,d,d,d,1),7);
+   assert.equal(api.IndexEntry(b,d,-d,d,1),-2);
+   assert.equal(api.IndexEntry(b,d,d,-d,1),-2);
+   b[0].close=100+.4*d;b[1].close=100-.2*d;
+   assert.equal(api.IndexEntry(b,d,d,d,1),6);
+   assert.equal(api.IndexStop(d,100,100+d,100-d,1),100);
+   assert.equal(api.IndexStop(d,100,100+1.5*d,100-d,1),100+.5*d);
+   assert.equal(api.IndexStop(d,100,100+1.5*d,100+d,1),100+d);
+ }
+});

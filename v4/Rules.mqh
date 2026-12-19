@@ -252,3 +252,26 @@ int SmallMove(BAR_SET,int trend,double fast,double slow,double atr)
    if(state==2 && trend*(edge-prior)<0 && trend*(b[0].close-prior)>0 && recovery<0) return 5;
    return -9;
 }
+
+int IndexEntry(BAR_SET,int side,int hourly,int quarter,double atr)
+{
+   if(side==0 || side!=hourly || side!=quarter) return -2;
+   if(atr<=0 || b[0].high-b[0].low>3*atr || MathAbs(b[0].open-b[1].close)>atr) return -1;
+   if(side*(b[0].close-b[0].open)<0.25*atr) return -5;
+   double edge=side>0 ? b[1].high : b[1].low;
+   for(int i=2;i<=6;i++)
+      edge=side>0 ? MathMax(edge,b[i].high) : MathMin(edge,b[i].low);
+   double advance=side*(b[0].close-edge);
+   if(advance>0 && advance<=0.75*atr) return 7;
+   if(side*(b[1].close-b[1].open)<0 && side*(b[0].close-b[1].open)>0 &&
+      side*(b[0].close-b[2].close)>0) return 6;
+   return -10;
+}
+
+double IndexStop(int side,double entry,double mark,double previous,double scale)
+{
+   double gross=(mark-entry)*side*scale;
+   if(scale<=0 || gross<1) return previous;
+   double next=entry+side*(gross>=1.5 ? gross-1 : 0)/scale;
+   return side>0 ? MathMax(next,previous) : MathMin(next,previous);
+}

@@ -13,7 +13,7 @@ const js = source.slice(source.indexOf('#define STRUCTURE ')).replace('int selec
   .replace(/\bwhich\s*=(?!=)/g, 'which.id=')
   .replace(/\b(int|double|bool) /g, 'let ');
 
-export const api = runInNewContext(js + '\n({SmallMove,DollarStop,Candidate,MarketState,RemainingBudget,HaltLevel,NeedsExitCheck,ExitVerified,RoundLots,ImprovedStop,NearLevel,PriorATR,NecklineBreak,SelectSetup})',
+export const api = runInNewContext(js + '\n({IndexEntry,IndexStop,SmallMove,DollarStop,Candidate,MarketState,RemainingBudget,HaltLevel,NeedsExitCheck,ExitVerified,RoundLots,ImprovedStop,NearLevel,PriorATR,NecklineBreak,SelectSetup})',
   { MathMax: Math.max, MathMin: Math.min, MathAbs: Math.abs, MathFloor: Math.floor },
   { timeout: 1000, contextCodeGeneration: { strings: false, wasm: false } });
 
