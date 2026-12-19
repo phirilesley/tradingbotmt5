@@ -62,3 +62,23 @@ test('index entries need both closed trends and respect side',()=>{
    assert.equal(api.IndexStop(d,100,100+1.5*d,100+d,1),100+d);
  }
 });
+test('index filters mirror both directions and disabled mode preserves signals',()=>{
+ for(const d of [1,-1]){
+  const b=Array.from({length:52},()=>({open:100,high:100.5,low:99.5,close:100}));
+  const run=(route=0,on=true)=>api.FilterIndex(b,d,7,1,route,on);
+  b[0]={open:100,high:d>0?100.9:100.1,low:d>0?99.9:99.1,close:100+.8*d};
+  assert.equal(run(),7);
+  assert.equal(run(6),-11);
+  assert.equal(api.FilterIndex(b,d,6,1,6,true),6);
+  b[1].high=103;
+  assert.equal(run(),-12);
+  assert.equal(run(0,false),7);
+  b[1].high=100.5;
+  b[5].close=100-2*d;
+  assert.equal(run(),-13);
+  b[5].close=100;
+  b[0].close=100+.6*d;
+  assert.equal(run(),-14);
+  assert.equal(api.FilterIndex(b,d,-2,1,0,true),-2);
+ }
+});

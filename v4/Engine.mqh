@@ -33,6 +33,8 @@ double fees=0;
 bool sampled=false;
 bool shortIndex=false;
 int quarterHandle=INVALID_HANDLE;
+input bool IndexFilters=false; // M1/M5 reject spikes, exhaustion and weak breaks
+input int IndexRoute=0; // 0 both, 6 recovery only, 7 breakout only
 input double IndexTargetUSD=4.0; // M1/M5 synthetic target, USD 3 to 6
 
 // Use the largest observed one-way charge doubled. Require both sides
@@ -438,9 +440,11 @@ bool ReadSetup(Frame &f,int &side,double &atr,int &which,double &lastClose)
       double last=iClose(_Symbol,PERIOD_M15,1);
       if(last<=0 || ema<=0) return false;
       int quarter=last>ema?1:last<ema?-1:0;
-      which=IndexEntry(b,bias,direction,quarter,atr);
+      which=FilterIndex(b,bias,IndexEntry(b,bias,direction,quarter,atr),atr,IndexRoute,IndexFilters);
       side=which>0 ? bias : 0;
-      decision=which==7?"Six-bar break":which==6?"Recovery":which==-10?"No recovery or break":
+      decision=which==-11?"Other entry type selected":which==-12?"Recent large spike":
+         which==-13?"Exhaustion or long wick":which==-14?"Weak breakout":
+         which==7?"Six-bar break":which==6?"Recovery":which==-10?"No recovery or break":
          which==-2?"M15 and H1 must agree with index direction":Reason(which);
       return true;
    }
@@ -656,7 +660,7 @@ int OnInit()
    if(shortIndex)
    {
       if((_Symbol!="Boom 500 Index" && _Symbol!="Crash 500 Index") || !synthetic ||
-         StrategyMode!=0 || IndexTargetUSD<3 || IndexTargetUSD>6) return INIT_PARAMETERS_INCORRECT;
+         (IndexRoute!=0 && IndexRoute!=6 && IndexRoute!=7) || StrategyMode!=0 || IndexTargetUSD<3 || IndexTargetUSD>6) return INIT_PARAMETERS_INCORRECT;
       quarterHandle=iMA(_Symbol,PERIOD_M15,50,0,MODE_EMA,PRICE_CLOSE);
       if(quarterHandle==INVALID_HANDLE) return INIT_FAILED;
    }

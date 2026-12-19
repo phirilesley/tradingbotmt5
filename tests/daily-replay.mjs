@@ -22,7 +22,9 @@ function series(rows) {
 
 // Only closed bars are visible when generating entries. SL takes priority
 // when both exit prices are touched. Stop changes take effect on the next bar.
-function replay(info,bot,start,end,multiplier,frame=null,early=false) {
+function replay(info,bot,start,end,multiplier,frame=null,early=false,route=0,filters=false,goal=4) {
+  const stats={};
+  const reasons={};
   const {point,contract,minimum,maximum,step,tick,symbol} = info;
   const hourly = bot===2 || bot===4.5;
   let quarter=0;
@@ -45,6 +47,12 @@ function replay(info,bot,start,end,multiplier,frame=null,early=false) {
   function exit(mark,time) {
     const pnl=((mark-pos.entry)*pos.dir*contract-cost)*pos.lots;
     const d=Math.floor(time/86400); daily.set(d,(daily.get(d)||0)+pnl); balance+=pnl;
+    if(frame){
+      const group=stats[pos.state]??={count:0,losses:0,net:0};
+      group.count++;
+      group.losses+=Number(pnl<0);
+      group.net+=pnl;
+    }
     trades++;
     if (pnl>0) { wins++; grossWin+=pnl; losses.length=0; }
     else { grossLoss-=pnl; losses.push(time); }
@@ -77,7 +85,10 @@ function replay(info,bot,start,end,multiplier,frame=null,early=false) {
         const q=info.m15[quarter];
         const side=symbol.startsWith('Boom')?1:-1;
         assert.ok(quarter>=50 && q.time+900<=t && t-q.time<1800 && t-higher[h].time<7200);
-        rule=api.IndexEntry(history,side,trend,Math.sign(q.close-q.slow),atr)>0?side:0;
+        const raw=api.IndexEntry(history,side,trend,Math.sign(q.close-q.slow),atr);
+        const code=api.FilterIndex(history,side,raw,atr,route,filters);
+        if(raw>0 && code<0) reasons[code]=(reasons[code]??0)+1;
+        rule=code>0?side:0;
       } else if(bot>=5) {
         const bias=synthetic?(symbol.startsWith('Boom')?1:-1):0;
         rule=bot===9 ? (api.SmallMove(history,trend,ref.fast,ref.slow,atr)>0?trend:0) : api.Candidate(history,bias,trend,ref.fast,ref.slow,atr,bot-5)>0?trend:0;
@@ -94,9 +105,9 @@ function replay(info,bot,start,end,multiplier,frame=null,early=false) {
         
         const perLot=(Math.abs(quoted-stop)+20*point)*contract+reserve;
         const lots=api.RoundLots(api.RemainingBudget(equity,dayStart,peak,0,.10),perLot,minimum,maximum,step);
-        const target=lots>0 ? adjust(quoted+dir*(frame?4:5)/(lots*contract),dir>0) : 0;
+        const target=lots>0 ? adjust(quoted+dir*(frame?goal:5)/(lots*contract),dir>0) : 0;
         const minDistance=info.stopPoints*point+tick;
-        if(lots>0 && dir*(target-quoted)+spread>=minDistance && (quoted-stop)*dir-spread>=minDistance) pos={dir,lots,entry:quoted+dir*slip,stop,target};
+        if(lots>0 && dir*(target-quoted)+spread>=minDistance && (quoted-stop)*dir-spread>=minDistance) pos={state:frame?api.MarketState(history,atr):0,dir,lots,entry:quoted+dir*slip,stop,target};
         else skipped++;
       }
     }
@@ -116,7 +127,7 @@ function replay(info,bot,start,end,multiplier,frame=null,early=false) {
     drawdown=Math.max(drawdown,1-balance/peak);
   }
   const f=x=>Number(x.toFixed(2));
-  return {reserve,best:f(Math.max(0,...daily.values())),worst:f(Math.min(0,...daily.values())),days:(to-from)/86400,hit:[...daily.values()].filter(x=>x>=10).length,red:[...daily.values()].filter(x=>x<0).length,quiet:(to-from)/86400-daily.size,symbol,bot,early,tf:frame??(hourly?'H1':'M15'),start,end,multiplier,cost,trades,wins,net:f(balance-10000),
+  return {route,filters,goal:frame?goal:5,stats,reasons,reserve,best:f(Math.max(0,...daily.values())),worst:f(Math.min(0,...daily.values())),days:(to-from)/86400,hit:[...daily.values()].filter(x=>x>=10).length,red:[...daily.values()].filter(x=>x<0).length,quiet:(to-from)/86400-daily.size,symbol,bot,early,tf:frame??(hourly?'H1':'M15'),start,end,multiplier,cost,trades,wins,net:f(balance-10000),
     sampledDDpct:f(drawdown*100),factor:grossLoss ? f(grossWin/grossLoss) : null,skipped};
 }
 let count=0;
@@ -126,6 +137,12 @@ for await (const line of createInterface({ input:process.stdin })) {
   if(info.m1){
     for(const frame of ['m1','m5']){
       for(const [i,c] of info[frame].entries()) if(i) assert.ok(c.time>info[frame][i-1].time && c.time-info[frame][i-1].time<=7200);
+      if(process.argv.includes('--accuracy')){
+        for(const [start,end] of [['2026-11-02','2026-11-11'],['2026-11-11','2026-11-19'],['2026-11-19','2026-12-19']])
+          for(const route of [0,6,7]) for(const filters of [false,true]) for(const goal of [3,4])
+            console.log(JSON.stringify(replay(info,10,start,end,3,frame,true,route,filters,goal)));
+        continue;
+      }
       for(const multiplier of [1,3]) for(const early of [false,true])
         console.log(JSON.stringify(replay(info,10,'2026-11-19','2026-12-19',multiplier,frame,early)));
     }

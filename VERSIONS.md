@@ -46,3 +46,22 @@ Use only TradingBot V4 / DailyRiskDemoEA or StructureSpikeConfluenceEA on Boom 5
 Short mode requires the closed M15 close against EMA50 and closed H1 close against EMA200 to agree with the index direction. Buy Boom recoveries or six-bar breaks and sell Crash reversals or breakdowns. Maximum spread becomes 25% of prior ATR for this mode versus 12% normally. The stop remains two ATR, sized down to the allowed volume. Gross target defaults to USD 4, configurable from 3 to 6. Entry-price protection starts at USD 1 gross, trailing at USD 1.50 with a USD 1 gap. Broker distances and gaps may prevent protection. No daily profit ceiling. No changes to the USD 2 planned budget or daily loss threshold.
 
 Run py -B tests/index-history.py | node tests/daily-replay.mjs with the connected demo. See v4/index-comparison.csv. Bot 10 represents the common short mode. UTC 19 November through 18 December 2026. Earlier stops are marked early=True. False uses the previous thresholds with the same new entry logic and target. The comparison uses prior bar spread with a floor of the spread sampled at extraction, modeled slippage and closed-bar trailing. Entry windows across missing short bars were excluded. These are approximations, not native tick tests. Reserve 10 is the fallback per lot and blocks the 0.20 minimum. Reserve 0 is a sensitivity case, with no additional commission. A paired Boom demo trade had no recorded fees, Crash fees remain unverified. No tested short setup was profitable overall. Do not relax the cap to force trades.
+
+## V4 entry study (M1 and M5, Boom 500 and Crash 500 only)
+
+On DailyRiskDemoEA and StructureSpikeConfluenceEA, IndexFilters defaults to false. Set IndexRoute to 0 for both setups, 6 for recovery alone or 7 for breakout alone. Use IndexTargetUSD 3 or 4 for the small profit comparison. Inputs only apply to the short index mode. Keep these tests in Strategy Tester. No deployment recommendation.
+
+Filtering skips a candle or either of its two predecessors at least 2.5 times the earlier average true range. It rejects closes with more than 35% opposing wick or a five-bar run over 2.5 ATR. Breaks require a close at least 0.15 ATR past the boundary and a body at least half the range. These heuristics cannot identify future failed breaks with certainty.
+
+Run py -B tests/index-history.py | node tests/daily-replay.mjs --accuracy for JSON lines. The archived accuracy.csv expands stats by state (0 unstable, 1 trend, 2 range, 3 mixed) and reasons by rejection code (11 route, 12 spike, 13 exhaustion, 14 weak break). State records the 20-bar price efficiency on entry. The classifications use the prior closed bars. Each replay starts flat. Previous assumptions on bid candles and costs apply, using zero added commission and no reserve to isolate the signals. The historical feed has gaps. Entries are excluded for incomplete short windows but price paths across gaps remain unknown. Daily stops, drawdowns and exit order are approximations.
+
+UTC November 2–10 and 11–18 were previously unused for these short-entry tests. November 19–December 18 is the old window. These are historical subsets, not independent forward validation. Aggregate dollars below are descriptive sums across independent instrument and timeframe replays, not one account. Do not add different route runs. Dollar targets are gross per trade.
+
+| Both routes | Nov 2–18 trades / net | Nov 19–Dec 18 trades / net |
+|---|---|---|
+| $4 original | 192 / -39.29 | 397 / -124.69 |
+| $4 filtered | 108 / -25.87 | 240 / -101.74 |
+| $3 original | 197 / -55.72 | 404 / -139.19 |
+| $3 filtered | 109 / -28.09 | 241 / -117.08 |
+
+With filters and $4, breakout alone returned +0.20 and -23.36, recovery alone -20.96 and -96.98. Both routes together lost most in ranges in the earlier window and mixed conditions in the later one. The highest dollar loss also depends on how often that state appeared. Fewer entries did not establish better accuracy. No live claims. 29 automated checks passed.

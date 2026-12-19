@@ -275,3 +275,27 @@ double IndexStop(int side,double entry,double mark,double previous,double scale)
    double next=entry+side*(gross>=1.5 ? gross-1 : 0)/scale;
    return side>0 ? MathMax(next,previous) : MathMin(next,previous);
 }
+
+// Closed bars only. Compare spikes with an older range, excluding the spike window.
+int FilterIndex(BAR_SET,int side,int setup,double atr,int route,bool filters)
+{
+   if(setup<=0) return setup;
+   if(route!=0 && setup!=route) return -11;
+   if(!filters) return setup;
+   double normal=0;
+   for(int i=3;i<=16;i++)
+      normal+=MathMax(b[i].high,b[i+1].close)-MathMin(b[i].low,b[i+1].close);
+   normal/=14;
+   for(int i=0;i<=2;i++)
+      if(b[i].high-b[i].low>=2.5*normal) return -12;
+   double size=b[0].high-b[0].low;
+   double wick=side>0 ? b[0].high-b[0].close : b[0].close-b[0].low;
+   if(size<=0 || wick>0.35*size || side*(b[0].close-b[5].close)>2.5*atr) return -13;
+   if(setup==7)
+   {
+      double level=side>0 ? b[1].high : b[1].low;
+      for(int i=2;i<=6;i++) level=side>0 ? MathMax(level,b[i].high) : MathMin(level,b[i].low);
+      if(side*(b[0].close-level)<0.15*atr || side*(b[0].close-b[0].open)<0.5*size) return -14;
+   }
+   return setup;
+}
