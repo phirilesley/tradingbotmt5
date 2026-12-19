@@ -1,0 +1,37 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {api} from './daily.mjs';
+const read=path=>readFileSync(path,'utf8');
+for(const version of [3,4]){
+  for(const [index,name] of ['StructureSpikeConfluenceEA','TrendPullbackEA','MultiRegimeEA','DerivDualHorizonEA'].entries()){
+    test('V'+version+' '+name+' preserves V2 route',()=>{
+      const src=read('v'+version+'/'+name+'.mq5');
+      for(const code of [src,read(name+'.mq5')])assert.ok(code.includes('#define BOT '+(index+1)));
+      assert.ok(src.includes('#define CLASSIC_RULES'));
+      const engine=read('v'+version+'/Engine.mqh');
+      assert.ok(engine.includes('if(BOT!=STRUCTURE) return false;'));
+      assert.ok(engine.includes('else side=SelectSetup(b,BOT,direction,fast,slow,atr,which);'));
+      assert.ok(engine.includes('input bool SignalsOnly=true'));
+      assert.ok(!engine.includes('ACCOUNT_TRADE_MODE_REAL'));
+    });
+  }
+}
+test('dollar budget and daily halt',()=>{
+  assert.equal(api.RemainingBudget(10000,10000,10000,0,.1),2);
+  assert.equal(api.RemainingBudget(9991,10000,10000,.5,.1),.5);
+  assert.equal(api.HaltLevel(9990,10000,10000,0,false),1);
+  assert.equal(api.HaltLevel(9998,10000,10000,1,false),1);
+  assert.equal(api.HaltLevel(9998,9998,10000,1,true),0);
+  assert.equal(api.HaltLevel(9499,9500,10000,0,true),2);
+  assert.equal(api.RoundLots(2,11,.2,10,.01),0);
+});
+test('gross break-even and trailing do not loosen stops',()=>{
+  for(const d of [1,-1]) {
+    const stop=100-2*d;
+    assert.equal(api.DollarStop(d,100,100+d,stop,1),stop);
+    assert.equal(api.DollarStop(d,100,100+2*d,stop,1),100);
+    assert.equal(api.DollarStop(d,100,100+3*d,stop,1),100+1.5*d);
+    assert.equal(api.DollarStop(d,100,100+3*d,100+2*d,1),100+2*d);
+  }
+});

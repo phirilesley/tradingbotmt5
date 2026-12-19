@@ -1,0 +1,29 @@
+# TradingBot version register · 19 December 2026
+
+The [build manifest](builds.csv) records SHA-256 for all 14 installed binaries. Use the folder as well as the name when selecting a tester run.
+
+| Family | V2 root | V3 folder | V4 folder |
+|---|---|---|---|
+| StructureSpikeConfluenceEA | Structure and spikes M15 | Same entry | Same entry |
+| TrendPullbackEA | Pullback H1 | Same entry | Same entry |
+| MultiRegimeEA | Retest, pullback or reversal M15 | Same entry | Same entry |
+| DerivDualHorizonEA | Crossovers M15 and H1 | Same entry | Same entry |
+| Adaptive | None | AdaptiveDemoEA | DailyRiskDemoEA |
+
+V2 069bef9 remains untouched. V3 59b088b added the adaptive dashboard and regime selection. This release adds four classic V3.01 builds using the original signal functions with demo-only checks, market state and rejection messages. The previously installed adaptive V3 binary is preserved. Its original engine predates the new identifiers. V3 classic identifiers are 26122031 through 26122034 in the table order. V3 adaptive is 26121903.
+
+V4 classic identifiers are 26122041 through 26122044. Adaptive is 26121904. V4 has a separate account namespace. All five use the same cash risk controls. Only Structure and Adaptive accept Boom and Crash indices. Never run different versions together on an automated account. Older builds cannot manage all newer positions. Use one EA at a time on an isolated USD hedging demo. Leave signals-only enabled on charts. Tester simulates execution regardless. None was attached during installation.
+
+## V4 experiment
+
+Retain the 2 ATR initial stop and round size down. Reject unaffordable lots. Budget is at most USD 2 or 0.10% of equity, whichever is lower. Combined planned exposure up to USD 10 or 0.30%. Stop new entries and attempt to flatten V4 positions at a USD 10 or 1% equity decline from first observation of broker day, whichever comes first. Retain persistent 5% peak halt. These are triggers, never guaranteed maximum losses. Gaps, fees, disconnects and slippage matter.
+
+Use a USD 5 gross target per trade. Attempt an entry-price stop at USD 2 gross gain and trail USD 1.50 behind at USD 3 gross gain, subject to broker distance limits. Costs can turn a price break-even into a net loss. USD 10 per day is a measurement only. No trade-count or daily profit ceiling.
+
+## Verification
+
+Run node --test tests/check.mjs tests/v3check.mjs tests/versioncheck.mjs. Compile each mq5 in its own version directory using MetaEditor. Check each installed EX5 against builds.csv. The nine additions compiled cleanly. Existing V2 and AdaptiveDemoEA binaries were hash checked. No new native full MT5 tester runs were completed.
+
+[Replay results](v4/comparison.csv) use the [V3 comparison conventions](v3/README.md), with bot 5 now V4 Adaptive. Run py -B tests/history.py with no flag, --micro or --synthetics and pipe each into node tests/daily-replay.mjs. Gross cash exits are approximated at bar boundaries. Micro coverage starts in 2026 for this comparison. Each row stands alone. Days are UTC and evaluated on realized results. Costs of 0 or 10 per lot are scenarios, separate from the unchanged USD 10 per lot sizing reserve. At 0.20 minimum lots the reserve alone consumes USD 2. Thus Boom and Crash cannot fit any positive stop at defaults. Do not lower the reserve without verified costs. No row reached USD 10 on any day. Separate crossover legs approximate the dual strategy. Test actual fills and fees in MT5 before drawing conclusions.
+
+[Freqtrade](https://www.freqtrade.io/en/latest/plugins/) documents cooldowns and drawdown protections. These methods limit exposure and do not demonstrate profitability. The [CFTC advisory](https://www.cftc.gov/PressRoom/PressReleases/8854-24) explains the risks of guaranteed bot income claims.

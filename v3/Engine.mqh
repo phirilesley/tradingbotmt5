@@ -3,7 +3,11 @@
 
 // Shared across this suite in ONE terminal on ONE hedging account.
 input group "Execution"
+#ifdef CLASSIC_RULES
+const int StrategyMode=0;
+#else
 input int StrategyMode=0; // 0 Auto, 1 Original aligned, 2 Breakout, 3 Reversal
+#endif
 input bool SignalsOnly=true;             // Alerts on charts. Tester always simulates orders.
 
 input double RiskPerTradePct=0.10;       // Can reduce, cannot exceed 0.10%
@@ -104,7 +108,7 @@ bool Store(string name,double value)
 
 bool Managed(ulong id)
 {
-   return id==26121903 || id==structureMagic || id==trendMagic || id==regimeMagic || id==legacyMagic;
+   return (id>26122030 && id<=26122034) || id==26121903 || id==structureMagic || id==trendMagic || id==regimeMagic || id==legacyMagic;
 }
 
 bool Accepted(bool sent,string operation)
@@ -367,9 +371,24 @@ bool ReadSetup(Frame &f,int &side,double &atr,int &which,double &lastClose)
    int state=MarketState(b,atr);
    regime=(state==1?"Trend":state==2?"Range":state==3?"Mixed":"Unstable");
    regime+=direction>0?" / bullish":direction<0?" / bearish":" / neutral";
+#ifdef CLASSIC_RULES
+   if(BOT==CROSSOVER)
+   {
+      double oldFast,oldSlow,rsi;
+      if(!ReadValue(f.fast,2,oldFast) || !ReadValue(f.slow,2,oldSlow) || !ReadValue(f.rsi,1,rsi)) return false;
+      which=CROSSOVER;
+      side=0;
+      if(direction>0 && oldFast<=oldSlow && fast>slow && rsi>=52 && rsi<=70) side=1;
+      if(direction<0 && oldFast>=oldSlow && fast<slow && rsi>=30 && rsi<=48) side=-1;
+   }
+   else side=SelectSetup(b,BOT,direction,fast,slow,atr,which);
+   if(bias!=0 && side!=bias) side=0;
+   decision=side==0 ? "No aligned "+EnumToString(f.tf)+" pattern" : "Confirmed "+EnumToString(f.tf)+" setup";
+#else
    which=Candidate(b,bias,direction,fast,slow,atr,StrategyMode);
    decision=Reason(which);
    side=which>0 ? direction : 0;
+#endif
    return true;
 }
 
@@ -510,6 +529,9 @@ bool InstrumentAllowed()
    if(StringFind(fx,"|"+_Symbol+"|")>=0 && baseCcy+quoteCcy==_Symbol) return true;
    if((_Symbol=="EURUSDmicro" || _Symbol=="XAUUSDmicro") && baseCcy+quoteCcy+"micro"==_Symbol) return true;
    
+#ifdef CLASSIC_RULES
+   if(BOT!=STRUCTURE) return false;
+#endif
    const string indices="|Boom 300 Index|Boom 500 Index|Boom 1000 Index|Crash 300 Index|Crash 500 Index|Crash 1000 Index|";
    if(StringFind(indices,"|"+_Symbol+"|")<0) return false;
    synthetic=true;
@@ -534,7 +556,11 @@ int OnInit()
    uint hash=0;
    for(int i=0;i<StringLen(server);i++) hash=hash*31+StringGetCharacter(server,i);
    scope="T2."+IntegerToString(account)+"."+IntegerToString(hash)+".";
+#ifdef CLASSIC_RULES
+   eaMagic=26122030+BOT;
+#else
    eaMagic=26121903;
+#endif
    broker.SetExpertMagicNumber(eaMagic);
    broker.SetDeviationInPoints(MaxDeviationPoints);
    broker.SetAsyncMode(false);
@@ -574,7 +600,7 @@ bool Monitor(datetime now)
 void OnTimer()
 {
    if(!tester) Monitor(TimeCurrent());
-   Comment("V3  |  ",_Symbol,"  ",EnumToString(SignalTimeframe),"  |  ",tester?"TEST":ObserveOnly()?"WATCH ONLY":"DEMO",
+   Comment("V3  |  ",_Symbol,"  ",BOT==CROSSOVER?"M15 + H1":EnumToString(mainFrame.tf),"  |  ",tester?"TEST":ObserveOnly()?"WATCH ONLY":"DEMO",
       "\nMarket   ",regime,"    Checked   ",TimeToString(checkedAt),
       "\nSetup   ",decision,"    Mode ",StrategyMode,
       "\nStatus   ",TerminalInfoInteger(TERMINAL_CONNECTED)?panelMessage:"Disconnected",
