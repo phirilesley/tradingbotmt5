@@ -22,6 +22,20 @@ function series(rows) {
 
 // Only closed bars are visible when generating entries. SL takes priority
 // when both exit prices are touched. Stop changes take effect on the next bar.
+// Research only. Require a prior filtered break followed by a closed retest.
+export function retest(b,side,hourly,quarter,atr) {
+  const prior=b.slice(1);
+  const old=api.PriorATR(prior);
+  const setup=api.IndexEntry(prior,side,hourly,quarter,old);
+  if(api.FilterIndex(prior,side,setup,old,7,true)!==7) return 0;
+  const six=b.slice(2,8);
+  const level=side>0 ? Math.max(...six.map(c=>c.high)) : Math.min(...six.map(c=>c.low));
+  const edge=side>0?b[0].low:b[0].high;
+  const touch=side*(edge-level);
+  return touch>=-.2*atr && touch<=.2*atr && side*(b[0].close-level)>.1*atr &&
+    side*(b[0].close-b[0].open)>0 && b[0].high-b[0].low<=2*atr ? 8 : 0;
+}
+
 function replay(info,bot,start,end,multiplier,frame=null,early=false,route=0,filters=false,goal=4) {
   const stats={};
   const reasons={};
@@ -43,7 +57,10 @@ function replay(info,bot,start,end,multiplier,frame=null,early=false,route=0,fil
   const losses=[], daily=new Map();
   const from=Date.parse(start+'T00:00:00Z')/1000, to=Date.parse(end+'T00:00:00Z')/1000;
   const sample=candles.filter(b=>b.time>=from && b.time<to);
-  assert.ok(sample.length>1000 && sample[0].time-from<5*86400 && to-sample.at(-1).time<5*86400);
+  if(frame){
+    const step=frame==='m1'?60:300;
+    assert.ok(sample.length>=0.98*(to-from)/step && sample[0].time-from<=step && to-sample.at(-1).time<=step);
+  } else assert.ok(sample.length>1000 && sample[0].time-from<5*86400 && to-sample.at(-1).time<5*86400);
   function exit(mark,time) {
     const pnl=((mark-pos.entry)*pos.dir*contract-cost)*pos.lots;
     const d=Math.floor(time/86400); daily.set(d,(daily.get(d)||0)+pnl); balance+=pnl;
@@ -86,7 +103,7 @@ function replay(info,bot,start,end,multiplier,frame=null,early=false,route=0,fil
         const side=symbol.startsWith('Boom')?1:-1;
         assert.ok(quarter>=50 && q.time+900<=t && t-q.time<1800 && t-higher[h].time<7200);
         const raw=api.IndexEntry(history,side,trend,Math.sign(q.close-q.slow),atr);
-        const code=api.FilterIndex(history,side,raw,atr,route,filters);
+        const code=route===8 ? retest(history,side,trend,Math.sign(q.close-q.slow),atr) : api.FilterIndex(history,side,raw,atr,route,filters);
         if(raw>0 && code<0) reasons[code]=(reasons[code]??0)+1;
         rule=code>0?side:0;
       } else if(bot>=5) {
@@ -134,6 +151,30 @@ let count=0;
 for await (const line of createInterface({ input:process.stdin })) {
   const info=JSON.parse(line);
   for(const name of ['h4','h1','m15','m5','m1']) if(info[name]) info[name]=series(info[name]);
+  if(process.argv.includes('--windows')){
+    for(const frame of ['m5','m1']){
+      const data=info[frame],step=frame==='m1'?60:300;
+      for(let i=1;i<data.length;i++) assert.ok(data[i].time>data[i-1].time && data[i].time-data[i-1].time<=7200);
+      for(const start of ['2026-06-20','2026-09-20','2026-11-20','2026-12-13','2026-12-19']){
+        const from=Date.parse(start+'T00:00:00Z')/1000;
+        if(data.length<53 || data[52].time>from){
+          console.error(info.symbol,frame,start,'unavailable');
+          continue;
+        }
+        for(const [route,filters] of [[0,false],[7,true],[7,false],[6,true],[8,true]]){
+          const r=replay(info,10,start,'2026-12-20',3,frame,true,route,filters,4);
+          r.spreadFloor=info.floorSpread;
+          r.pass=r.net>0 && r.trades>0;
+          r.status=!r.trades?'no trades':r.pass?'positive':'nonpositive';
+          delete r.stats;
+          delete r.reasons;
+          console.log(JSON.stringify(r));
+        }
+      }
+    }
+    count++;
+    continue;
+  }
   if(info.m1){
     for(const frame of ['m1','m5']){
       for(const [i,c] of info[frame].entries()) if(i) assert.ok(c.time>info[frame][i-1].time && c.time-info[frame][i-1].time<=7200);

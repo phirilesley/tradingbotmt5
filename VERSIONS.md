@@ -65,3 +65,11 @@ UTC November 2–10 and 11–18 were previously unused for these short-entry tes
 | $3 filtered | 109 / -28.09 | 241 / -117.08 |
 
 With filters and $4, breakout alone returned +0.20 and -23.36, recovery alone -20.96 and -96.98. Both routes together lost most in ranges in the earlier window and mixed conditions in the later one. The highest dollar loss also depends on how often that state appeared. Fewer entries did not establish better accuracy. No live claims. 29 automated checks passed.
+
+## V4 five-window review
+
+Run py -B tests/index-history.py --windows | node tests/daily-replay.mjs --windows with a connected demo. See v4/windows.csv for 80 historical simulations ending before 20 December 2026 UTC. Each nested period starts flat with USD 10,000. Do not sum windows or interpret them as independent validation. M5 covers all five periods. M1 covers only the last month, week and day at the observed 100,000 bar limit. Short windows are checked for at least 98 percent bar coverage and boundary coverage. Gaps can distort exits. The short setup needs continuous entry bars.
+
+Each market uses the same USD 4 target, early stops and USD 2 risk limit. Each row is a separate optimistic bar simulation with spread floor in points, modeled slippage and zero extra commission or reserve. Actual fees for Crash are unverified. No swap or tick execution model. A positive row means positive rounded net with trades. No strategy met that criterion in all five windows. One daily result is weak evidence. Even a pass would need new forward data.
+
+Route 0 combines entries. 6 isolates recoveries. 7 isolates breakouts. Experimental 8 requires a filtered break followed by a closed retest at the prior level with trend confirmation at entry. It remains offline only. M5 route 8 lost USD 7.63 across 11 Boom trades and USD 12.07 across 45 Crash trades in six months. Reduced trade counts alone do not justify promotion. Installed V4 unchanged.
