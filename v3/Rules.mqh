@@ -1,0 +1,228 @@
+// Pure decision functions shared by MT5 and the offline regression tests.
+// Index 0 is always the most recently CLOSED signal candle. Require 52 bars.
+#ifdef __MQL5__
+#define BAR_SET const MqlRates &b[]
+#else
+#define BAR_SET const MqlRates *b
+#endif
+
+#define STRUCTURE 1
+#define PULLBACK 2
+#define REGIME 3
+#define CROSSOVER 4
+#define RETEST 5
+#define RANGE_TURN 6
+
+double RemainingBudget(double equity, double dayStart, double peak,
+                       double openRisk, double riskPct)
+{
+   if(equity<=0 || dayStart<=0 || peak<=0 || openRisk<0 || riskPct<=0) return 0;
+   double room = MathMin(equity-dayStart*0.99, equity-peak*0.95);
+   double portfolio = MathMin(room,equity*0.003)-openRisk;
+   return MathMax(0.0,MathMin(equity*riskPct/100.0,portfolio));
+}
+
+int HaltLevel(double equity, double start, double peak, int previous, bool newDay)
+{
+   if(previous==2 || equity<=peak*0.95) return 2;
+   if((!newDay && previous==1) || equity<=start*0.99) return 1;
+   return 0;
+}
+
+bool NeedsExitCheck(int halt,bool pending,int positions,double now,double retryAt)
+{
+   return now>=retryAt && (pending || (halt>0 && positions>0));
+}
+
+bool ExitVerified(bool requestOK,bool serverDone,bool stillOpen)
+{
+   return requestOK && serverDone && !stillOpen;
+}
+
+double RoundLots(double budget,double lossPerLot,double minimum,double maximum,double step)
+{
+   if(budget<=0 || lossPerLot<=0 || minimum<=0 || maximum<minimum || step<=0) return 0;
+   double lots=MathFloor(MathMin(maximum,budget/lossPerLot)/step)*step;
+   return lots>=minimum && lots*lossPerLot<=budget ? lots : 0;
+}
+
+double ImprovedStop(int side,double entry,double current,double oldStop,
+                    double initialRisk,double atr)
+{
+   if(initialRisk<=0 || atr<=0 || oldStop<=0 || (current-entry)*side<initialRisk) return oldStop;
+   double trail=current-side*2.0*atr;
+   return side>0 ? MathMax(oldStop,MathMax(entry,trail)) : MathMin(oldStop,MathMin(entry,trail));
+}
+
+bool NearLevel(int side,double price,double level,double atr)
+{
+   double distance=side*(price-level);
+   return distance>=0 && distance<=0.45*atr;
+}
+
+double PriorATR(BAR_SET)
+{
+   double total=0;
+   for(int i=1;i<=14;i++)
+      total+=MathMax(b[i].high,b[i+1].close)-MathMin(b[i].low,b[i+1].close);
+   return total/14.0;
+}
+
+// Return a direction only on a new neckline break. Both pivots need
+// three closed bars on either side before the signal candle.
+bool NecklineBreak(BAR_SET, int side,double atr)
+{
+   int first=-1,second=-1;
+   for(int i=4;i<=42;i++)
+   {
+      bool pivot=true;
+      for(int j=i-3;j<=i+3;j++)
+      {
+         if(j==i) continue;
+         if(side>0 ? b[j].low<=b[i].low : b[j].high>=b[i].high) { pivot=false; break; }
+      }
+      if(!pivot) continue;
+      if(first<0) { first=i; if(first>12) return false; }
+      else if(i-first>=5) { second=i; break; }
+   }
+   if(second<0) return false;
+   double a=side>0 ? b[first].low : b[first].high;
+   double z=side>0 ? b[second].low : b[second].high;
+   if(MathAbs(a-z)>0.45*atr) return false;
+   double neck=a;
+   for(int i=first+1;i<second;i++)
+      neck=side>0 ? MathMax(neck,b[i].high) : MathMin(neck,b[i].low);
+   if(side*(neck-a)<atr || side*(neck-z)<atr || side*(b[0].close-neck)<=0) return false;
+   for(int i=1;i<first;i++)
+      if(side*(b[i].close-neck)>0 || (side>0 ? b[i].low<a : b[i].high>a)) return false;
+   return true;
+}
+
+bool ConfirmedCandle(BAR_SET,int side,double atr)
+{
+   double body=side*(b[0].close-b[0].open);
+   double size=b[0].high-b[0].low;
+   double wick=side>0 ? b[0].open-b[0].low : b[0].high-b[0].open;
+   double endGap=side>0 ? b[0].high-b[0].close : b[0].close-b[0].low;
+   return body>0 && size>=atr && endGap<=0.30*size &&
+          (wick>=1.5*body || (size>=1.8*atr && body>=size*0.55));
+}
+
+int SpikeSetup(BAR_SET,int side,double atr)
+{
+   if(side==0 || !ConfirmedCandle(b,side,atr)) return 0;
+   int lo=1,hi=1;
+   for(int i=2;i<=50;i++)
+   {
+      if(b[i].low<b[lo].low) lo=i;
+      if(b[i].high>b[hi].high) hi=i;
+   }
+   double bottom=b[lo].low,top=b[hi].high;
+   double price=b[0].close;
+   if((side>0 && price<bottom) || (side<0 && price>top) || top<=bottom) return 0;
+   bool nearLevel=NearLevel(side,price,side>0 ? bottom : top,atr);
+   double retrace=(side>0 ? top-price : price-bottom)/(top-bottom);
+   bool zone=(side>0 ? lo>hi : hi>lo) && retrace>=0.618 && retrace<=0.786;
+   return (nearLevel || zone || NecklineBreak(b,side,atr)) ? side : 0;
+}
+
+int TrendPullback(BAR_SET,int side,double fast,double slow,double atr)
+{
+   if(side==0 || side*(fast-slow)<=0 || (b[0].close-b[0].open)*side<=0) return 0;
+   double edge=side>0 ? b[1].low : b[1].high;
+   double trigger=side>0 ? b[1].high : b[1].low;
+   if(side*(edge-fast)>0.15*atr || side*(edge-slow)<-0.25*atr) return 0;
+   if(side*(b[0].close-trigger)<=0 || side*(b[0].close-fast)<=0 ||
+      side*(b[0].close-fast)>1.5*atr) return 0;
+   return side;
+}
+
+// A breakout must have closed beyond the earlier channel on the previous
+// bar. The current closed bar must test that boundary and hold.
+int SelectSetup(BAR_SET,int bot,int side,double fast,double slow,double atr,int &which)
+{
+   which=bot;
+   if(atr<=0 || b[0].high-b[0].low>3*atr || MathAbs(b[0].open-b[1].close)>atr) return 0;
+   if(bot==STRUCTURE) return SpikeSetup(b,side,atr);
+   if(bot==PULLBACK) return TrendPullback(b,side,fast,slow,atr);
+   if(bot!=REGIME) return 0;
+   double low=b[2].low,high=b[2].high,path=0;
+   for(int i=2;i<=21;i++)
+   {
+      low=MathMin(low,b[i].low);
+      high=MathMax(high,b[i].high);
+      path+=MathAbs(b[i-1].close-b[i].close);
+   }
+   if(path<=0 || high-low<2*atr) return 0;
+   double efficiency=MathAbs(b[1].close-b[21].close)/path;
+   if(b[1].close>high || b[1].close<low)
+   {
+      which=RETEST;
+      if(side==1 && b[1].close>high+0.1*atr && b[0].low<=high+0.2*atr &&
+         b[0].low>=high-0.4*atr && b[0].close>high && b[0].close>b[0].open) return 1;
+      if(side==-1 && b[1].close<low-0.1*atr && b[0].high>=low-0.2*atr &&
+         b[0].high<=low+0.4*atr && b[0].close<low && b[0].close<b[0].open) return -1;
+      return 0;
+   }
+   if(efficiency>=0.30)
+   {
+      which=PULLBACK;
+      return TrendPullback(b,side,fast,slow,atr);
+   }
+   if(efficiency<=0.18 && MathAbs(fast-slow)<0.75*atr)
+   {
+      which=RANGE_TURN;
+      if(b[0].low<low && NearLevel(1,b[0].close,low,atr) && b[0].close>b[0].open) return 1;
+      if(b[0].high>high && NearLevel(-1,b[0].close,high,atr) && b[0].close<b[0].open) return -1;
+   }
+   return 0;
+}
+
+// 0 automatic, 1 original setup, 2 trend continuation, 3 range reversal
+int MarketState(BAR_SET,double atr)
+{
+   if(atr<=0 || b[0].high-b[0].low>3*atr || MathAbs(b[0].open-b[1].close)>atr) return 0;
+   double path=0;
+   for(int i=1;i<=20;i++) path+=MathAbs(b[i].close-b[i+1].close);
+   if(path<=0) return 0;
+   double ratio=MathAbs(b[1].close-b[21].close)/path;
+   return ratio>=0.30 ? 1 : (ratio<=0.18 ? 2 : 3);
+}
+
+// Positive code for a rule, negative for the failed check.
+int Candidate(BAR_SET,int directionLimit,int trend,double fast,double slow,double atr,int mode)
+{
+   int state=MarketState(b,atr);
+   if(state==0) return -1;
+   if(trend==0 || (directionLimit!=0 && directionLimit!=trend)) return -2;
+   int selected=0;
+   if(mode<=1)
+   {
+      int original=SelectSetup(b,directionLimit==0?REGIME:STRUCTURE,trend,fast,slow,atr,selected);
+      if(original==trend) return 1;
+      if(mode==1) return -3;
+   }
+   if(state==3 || (mode==2 && state!=1) || (mode==3 && state!=2)) return -4;
+   double low=b[1].low,high=b[1].high;
+   for(int i=2;i<=12;i++)
+   {
+      low=MathMin(low,b[i].low);
+      high=MathMax(high,b[i].high);
+   }
+   double body=trend*(b[0].close-b[0].open);
+   if(body<0.25*atr) return -5;
+   if(state==1)
+   {
+      if(trend*(fast-slow)<=0) return -6;
+      // Boom buys a break above the drift channel. Crash sells below it.
+      double edge=trend>0 ? high : low;
+      double move=trend*(b[0].close-edge);
+      if(move<=0 || move>0.6*atr) return -7;
+      return 2;
+   }
+   // Buy a failed low on Boom, sell a failed high on Crash.
+   if(trend>0 && b[0].low<low && b[0].close>low && b[0].close<fast) return 3;
+   if(trend<0 && b[0].high>high && b[0].close<high && b[0].close>fast) return 3;
+   return -8;
+}
+

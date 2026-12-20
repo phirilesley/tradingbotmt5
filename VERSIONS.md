@@ -1,0 +1,75 @@
+# TradingBot version register · 19 December 2026
+
+The [build manifest](builds.csv) records SHA-256 for all 14 installed binaries. Use the folder as well as the name when selecting a tester run.
+
+| Family | V2 root | V3 folder | V4 folder |
+|---|---|---|---|
+| StructureSpikeConfluenceEA | Structure and spikes M15 | Same entry | Same entry |
+| TrendPullbackEA | Pullback H1 | Same entry | Same entry |
+| MultiRegimeEA | Retest, pullback or reversal M15 | Same entry | Same entry |
+| DerivDualHorizonEA | Crossovers M15 and H1 | Same entry | Same entry |
+| Adaptive | None | AdaptiveDemoEA | DailyRiskDemoEA |
+
+V2 069bef9 remains untouched. V3 59b088b added the adaptive dashboard and regime selection. This release adds four classic V3.01 builds using the original signal functions with demo-only checks, market state and rejection messages. The previously installed adaptive V3 binary is preserved. Its original engine predates the new identifiers. V3 classic identifiers are 26122031 through 26122034 in the table order. V3 adaptive is 26121903.
+
+V4 classic identifiers are 26122041 through 26122044. Adaptive is 26121904. V4 has a separate account namespace. All five use the same cash risk controls. Only Structure and Adaptive accept Boom and Crash indices. Never run different versions together on an automated account. Older builds cannot manage all newer positions. Use one EA at a time on an isolated USD hedging demo. Leave signals-only enabled on charts. Tester simulates execution regardless. None was attached during installation.
+
+## V4 experiment
+
+Retain the 2 ATR initial stop and round size down. Reject unaffordable lots. Budget is at most USD 2 or 0.10% of equity, whichever is lower. Combined planned exposure up to USD 10 or 0.30%. Stop new entries and attempt to flatten V4 positions at a USD 10 or 1% equity decline from first observation of broker day, whichever comes first. Retain persistent 5% peak halt. These are triggers, never guaranteed maximum losses. Gaps, fees, disconnects and slippage matter.
+
+Use a USD 5 gross target per trade. Attempt an entry-price stop at USD 1.50 gross gain and trail USD 1.25 behind at USD 2.50 gross gain, subject to broker distance limits. Costs can turn a price break-even into a net loss. USD 10 per day is a measurement only. No trade-count or daily profit ceiling.
+
+## Verification
+
+Run node --test tests/check.mjs tests/v3check.mjs tests/versioncheck.mjs. Compile each mq5 in its own version directory using MetaEditor. Check each installed EX5 against builds.csv. The nine additions compiled cleanly. Existing V2 and AdaptiveDemoEA binaries were hash checked. No new native full MT5 tester runs were completed.
+
+[Replay results](v4/comparison.csv) use the [V3 comparison conventions](v3/README.md), with bot 5 now V4 Adaptive. Run py -B tests/history.py with no flag, --micro or --synthetics and pipe each into node tests/daily-replay.mjs. Gross cash exits are approximated at bar boundaries. Micro coverage starts in 2026 for this comparison. Each row stands alone. Days are UTC and evaluated on realized results. Costs of 0 or 10 per lot are scenarios, separate from the unchanged USD 10 per lot sizing reserve. With the fallback reserve at 0.20 minimum lots the reserve alone consumes USD 2. Thus Boom and Crash cannot fit any positive stop when using that fallback. Do not lower the reserve without verified costs. No row reached USD 10 on any day. Separate crossover legs approximate the dual strategy. Test actual fills and fees in MT5 before drawing conclusions.
+
+[Freqtrade](https://www.freqtrade.io/en/latest/plugins/) documents cooldowns and drawdown protections. These methods limit exposure and do not demonstrate profitability. The [CFTC advisory](https://www.cftc.gov/PressRoom/PressReleases/8854-24) explains the risks of guaranteed bot income claims.
+
+
+## V4 in-place changes since 87b8187
+
+All five V4 files retain their existing names and ownership identifiers. The dollar budget, portfolio protection and day halt remain. The dashboard estimates minimum lot risk on the attached symbol using the closed-bar ATR, current quote and broker profit calculation. It shows V4 symbol and bot deal gains, losses and net since broker midnight. The rejected-bar count covers evaluated bars since attachment or midnight, excludes periods with open positions and counts both crossover frames independently. Account equity changes include other positions. The goal does not force or stop orders.
+
+The demo estimates fees from a matched entry and exit over 30 days for the same symbol, doubling the largest observed per-lot one-way commission plus fee. No pair means the fallback reserve applies. This is a sample, not a guaranteed tariff. It excludes overnight swaps and unlinked account charges. Tester uses the fallback. No credentials or personal deal records are stored. Spread and stop checks use the broker quote. The new gross break-even and trailing settings above do not guarantee net profit.
+
+DailyRiskDemoEA StrategyMode 4 separately tests shallow pullbacks and five-bar range reversals. Auto remains unchanged for entries. Test in MT5 using a single EA with real ticks on a USD hedging demo before considering any forward experiment. Keep SignalsOnly enabled. Existing classic entries retain their original logic.
+
+The 162 independent replay scenarios use bot 9 for mode 4. Scenario 1 uses the USD 10 sizing reserve and no additional charge, 2 reserves and charges USD 10 per lot, 3 models zero reserve and commission. Spreads and slippage still apply. Scenario 3 is sensitivity analysis only. No test reached the daily goal. Native MT5 testing of the revised builds remains outstanding. Previous comparison is in Git at 87b8187. All 27 automated checks passed.
+
+## V4 optional short index test
+
+Use only TradingBot V4 / DailyRiskDemoEA or StructureSpikeConfluenceEA on Boom 500 Index or Crash 500 Index. Choose M1 or M5 in both the tester and the SignalTimeframe input, StrategyMode 0 where available. Both bots use the same short strategy. Test one at a time. The normal M15 default remains. Keep signals-only on charts. Do not enable automatic trading based on these losing results.
+
+Short mode requires the closed M15 close against EMA50 and closed H1 close against EMA200 to agree with the index direction. Buy Boom recoveries or six-bar breaks and sell Crash reversals or breakdowns. Maximum spread becomes 25% of prior ATR for this mode versus 12% normally. The stop remains two ATR, sized down to the allowed volume. Gross target defaults to USD 4, configurable from 3 to 6. Entry-price protection starts at USD 1 gross, trailing at USD 1.50 with a USD 1 gap. Broker distances and gaps may prevent protection. No daily profit ceiling. No changes to the USD 2 planned budget or daily loss threshold.
+
+Run py -B tests/index-history.py | node tests/daily-replay.mjs with the connected demo. See v4/index-comparison.csv. Bot 10 represents the common short mode. UTC 19 November through 18 December 2026. Earlier stops are marked early=True. False uses the previous thresholds with the same new entry logic and target. The comparison uses prior bar spread with a floor of the spread sampled at extraction, modeled slippage and closed-bar trailing. Entry windows across missing short bars were excluded. These are approximations, not native tick tests. Reserve 10 is the fallback per lot and blocks the 0.20 minimum. Reserve 0 is a sensitivity case, with no additional commission. A paired Boom demo trade had no recorded fees, Crash fees remain unverified. No tested short setup was profitable overall. Do not relax the cap to force trades.
+
+## V4 entry study (M1 and M5, Boom 500 and Crash 500 only)
+
+On DailyRiskDemoEA and StructureSpikeConfluenceEA, IndexFilters defaults to false. Set IndexRoute to 0 for both setups, 6 for recovery alone or 7 for breakout alone. Use IndexTargetUSD 3 or 4 for the small profit comparison. Inputs only apply to the short index mode. Keep these tests in Strategy Tester. No deployment recommendation.
+
+Filtering skips a candle or either of its two predecessors at least 2.5 times the earlier average true range. It rejects closes with more than 35% opposing wick or a five-bar run over 2.5 ATR. Breaks require a close at least 0.15 ATR past the boundary and a body at least half the range. These heuristics cannot identify future failed breaks with certainty.
+
+Run py -B tests/index-history.py | node tests/daily-replay.mjs --accuracy for JSON lines. The archived accuracy.csv expands stats by state (0 unstable, 1 trend, 2 range, 3 mixed) and reasons by rejection code (11 route, 12 spike, 13 exhaustion, 14 weak break). State records the 20-bar price efficiency on entry. The classifications use the prior closed bars. Each replay starts flat. Previous assumptions on bid candles and costs apply, using zero added commission and no reserve to isolate the signals. The historical feed has gaps. Entries are excluded for incomplete short windows but price paths across gaps remain unknown. Daily stops, drawdowns and exit order are approximations.
+
+UTC November 2–10 and 11–18 were previously unused for these short-entry tests. November 19–December 18 is the old window. These are historical subsets, not independent forward validation. Aggregate dollars below are descriptive sums across independent instrument and timeframe replays, not one account. Do not add different route runs. Dollar targets are gross per trade.
+
+| Both routes | Nov 2–18 trades / net | Nov 19–Dec 18 trades / net |
+|---|---|---|
+| $4 original | 192 / -39.29 | 397 / -124.69 |
+| $4 filtered | 108 / -25.87 | 240 / -101.74 |
+| $3 original | 197 / -55.72 | 404 / -139.19 |
+| $3 filtered | 109 / -28.09 | 241 / -117.08 |
+
+With filters and $4, breakout alone returned +0.20 and -23.36, recovery alone -20.96 and -96.98. Both routes together lost most in ranges in the earlier window and mixed conditions in the later one. The highest dollar loss also depends on how often that state appeared. Fewer entries did not establish better accuracy. No live claims. 29 automated checks passed.
+
+## V4 five-window review
+
+Run py -B tests/index-history.py --windows | node tests/daily-replay.mjs --windows with a connected demo. See v4/windows.csv for 80 historical simulations ending before 20 December 2026 UTC. Each nested period starts flat with USD 10,000. Do not sum windows or interpret them as independent validation. M5 covers all five periods. M1 covers only the last month, week and day at the observed 100,000 bar limit. Short windows are checked for at least 98 percent bar coverage and boundary coverage. Gaps can distort exits. The short setup needs continuous entry bars.
+
+Each market uses the same USD 4 target, early stops and USD 2 risk limit. Each row is a separate optimistic bar simulation with spread floor in points, modeled slippage and zero extra commission or reserve. Actual fees for Crash are unverified. No swap or tick execution model. A positive row means positive rounded net with trades. No strategy met that criterion in all five windows. One daily result is weak evidence. Even a pass would need new forward data.
+
+Route 0 combines entries. 6 isolates recoveries. 7 isolates breakouts. Experimental 8 requires a filtered break followed by a closed retest at the prior level with trend confirmation at entry. It remains offline only. M5 route 8 lost USD 7.63 across 11 Boom trades and USD 12.07 across 45 Crash trades in six months. Reduced trade counts alone do not justify promotion. Installed V4 unchanged.
