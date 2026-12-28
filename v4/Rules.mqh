@@ -320,3 +320,9 @@ int RangeSignal(BAR_SET,double atr,int mode)
    }
    return 0;
 }
+
+// Gross target per lot for 3R net after the same fee and slippage reserves.
+double RangeGross(double loss,double fee,double slipCost)
+{
+   return 3*(loss+fee)+fee+slipCost;
+}

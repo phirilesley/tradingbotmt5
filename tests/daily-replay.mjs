@@ -47,6 +47,7 @@ function replay(info,bot,start,end,multiplier,frame=null,early=false,route=0,fil
   const seconds = hourly ? 14400 : 3600;
   const synthetic=symbol.endsWith(' Index');
   const range=bot===15 || bot===16;
+  const threeR=range && !process.argv.includes('--legacy-fixed');
   const minSpread = frame || range ? info.floorSpread : synthetic ? 1 : symbol.startsWith('EURUSD') ? 11 : 18;
   const adjust = (p,up) => (up ? Math.ceil(p/tick) : Math.floor(p/tick))*tick;
   // In the fee sensitivity run the EA still sizes with its USD 10 reserve.
@@ -124,7 +125,7 @@ function replay(info,bot,start,end,multiplier,frame=null,early=false,route=0,fil
         
         const perLot=(Math.abs(quoted-stop)+20*point)*contract+reserve;
         const lots=api.RoundLots(api.RemainingBudget(equity,dayStart,peak,0,.10),perLot,minimum,maximum,step);
-        const target=lots>0 ? adjust(quoted+dir*(frame?goal:5)/(lots*contract),dir>0) : 0;
+        const target=lots>0 ? adjust(quoted+dir*(threeR?api.RangeGross(perLot-reserve,reserve,20*point*contract)/contract:(frame?goal:5)/(lots*contract)),dir>0) : 0;
         const minDistance=info.stopPoints*point+tick;
         if(lots>0 && dir*(target-quoted)+spread>=minDistance && (quoted-stop)*dir-spread>=minDistance) pos={state:frame?api.MarketState(history,atr):0,dir,lots,entry:quoted+dir*slip,stop,target};
         else skipped++;
@@ -146,7 +147,7 @@ function replay(info,bot,start,end,multiplier,frame=null,early=false,route=0,fil
     drawdown=Math.max(drawdown,1-balance/peak);
   }
   const f=x=>Number(x.toFixed(2));
-  return {route,filters,goal:frame?goal:5,stats,reasons,reserve,best:f(Math.max(0,...daily.values())),worst:f(Math.min(0,...daily.values())),days:(to-from)/86400,hit:[...daily.values()].filter(x=>x>=10).length,red:[...daily.values()].filter(x=>x<0).length,quiet:(to-from)/86400-daily.size,symbol,bot,early,tf:frame??(hourly?'H1':'M15'),start,end,multiplier,cost,trades,wins,net:f(balance-10000),
+  return {route,filters,goal:threeR?'3R':frame?goal:5,stats,reasons,reserve,best:f(Math.max(0,...daily.values())),worst:f(Math.min(0,...daily.values())),days:(to-from)/86400,hit:[...daily.values()].filter(x=>x>=10).length,red:[...daily.values()].filter(x=>x<0).length,quiet:(to-from)/86400-daily.size,symbol,bot,early,tf:frame??(hourly?'H1':'M15'),start,end,multiplier,cost,trades,wins,net:f(balance-10000),
     sampledDDpct:f(drawdown*100),factor:grossLoss ? f(grossWin/grossLoss) : null,skipped};
 }
 let count=0;

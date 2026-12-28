@@ -94,3 +94,9 @@ test('V4 range signals separate reversals and breaks on both sides',()=>{
   assert.equal(check(100,101,106,98,5),0);
   assert.equal(check(109,110.1,111,108,6),0);
 });
+test('Range target covers three times reserved loss after estimated costs',()=>{
+  for(const [loss,fee,slip,lots] of [[20,0,0,.05],[30,10,2,.05],[40,10,2,.03]]){
+    const gross=api.RangeGross(loss,fee,slip);
+    assert.ok(Math.abs((gross-fee-slip)*lots-3*(loss+fee)*lots)<1e-8);
+  }
+});

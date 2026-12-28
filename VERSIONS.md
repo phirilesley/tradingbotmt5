@@ -81,3 +81,9 @@ DailyRiskDemoEA on M15 only, Range Break 100 Index or Range Break 200 Index. Set
 Run tests/range-history.py with MetaTrader5 on a connected demo, piping stdout into node tests/daily-replay.mjs. The exported v4/range-results.csv uses bot 15 for mode 5 and 16 for mode 6. Each USD 10,000 replay starts flat. UTC dates exclude the end date. The January development sample ends before September 28. The last 91 days are separate from development. Other windows overlap. Selecting the best result across markets requires fresh confirmation.
 
 M15 bid bars, next open entry, previous spread with a 10 point floor, two points adverse slippage on entry and stop exits, stop first on ambiguous bars. The sizing reserve is USD 10 per lot. Costs of zero or USD 10 per round-trip lot are scenarios, not verified commissions. Trailing stops update at bar close. Tick sequence, margin checks, execution failures, financing and other bots are not simulated. Hit counts days with at least USD 10 realized. Drawdown is sampled. This is an offline approximation, not MT5 execution.
+
+### V4 Range Break 1:3 update
+
+Modes 5 and 6 now set the initial target to at least three times planned dollar risk after sizing, allowing for estimated round-trip fees and slippage at both ends. The initial stop, USD 2 cap, USD 10 daily threshold and trailing exits are unchanged. Actual fills, costs and early exits can change realized results. Other modes keep their prior targets. Check Experts for Ready 3R after reload.
+
+The same M15 replay now produces range-3r.csv. Use --legacy-fixed for the original range-results.csv. This comparison reuses historical data and is not independent forward validation.

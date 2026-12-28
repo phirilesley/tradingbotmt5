@@ -558,7 +558,16 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
    double expected=0;
    if(!OrderCalcProfit(type,_Symbol,lots,entry,target,expected) || expected<=0)
    { Report("Cannot price USD target"); return; }
-   target=PriceGrid(entry+(target-entry)*(shortIndex?IndexTargetUSD:5.0)/expected,side>0);
+   double goal=shortIndex?IndexTargetUSD:5.0;
+   if(StrategyMode>=5)
+   {
+      double slipCost=2*slip*expected/MathAbs(target-entry)/lots;
+      goal=lots*RangeGross(-pnl,fees,slipCost);
+   }
+   target=PriceGrid(entry+(target-entry)*goal/expected,side>0);
+   if(StrategyMode>=5 && (!OrderCalcProfit(type,_Symbol,lots,entry+side*slip,target-side*slip,expected) ||
+      !MathIsValidNumber(expected) || expected-fees*lots+0.000001<3*(-pnl+fees)*lots))
+   { Report("Cannot verify 3R target"); return; }
    if(target<=0 || side*(target-mark)<MinDistance())
    { Report("Target below minimum distance"); return; }
    string label=StringFormat("EA%d %s rule%d",BOT,EnumToString(f.tf),which);
@@ -699,7 +708,7 @@ int OnInit()
    if(BOT==CROSSOVER && !InitFrame(secondFrame,PERIOD_H1,PERIOD_H4)) return INIT_FAILED;
    if((!tester || MQLInfoInteger(MQL_VISUAL_MODE)) && !EventSetTimer(2)) return INIT_FAILED;
    if(tester && !synthetic) Print("Tester has no calendar. News filter bypassed.");
-   Print("Ready ",_Symbol," ID ",eaMagic," risk state ",scope," signals only ",ObserveOnly());
+   Print(StrategyMode>=5?"Ready 3R ":"Ready ",_Symbol," ID ",eaMagic," risk state ",scope," signals only ",ObserveOnly());
    return INIT_SUCCEEDED;
 }
 
