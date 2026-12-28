@@ -6,7 +6,7 @@ input group "Execution"
 #ifdef CLASSIC_RULES
 const int StrategyMode=0;
 #else
-input int StrategyMode=0; // 0 Auto, 1 Original aligned, 2 Breakout, 3 Reversal, 4 Small moves
+input int StrategyMode=0; // 0 Auto, 1 Original aligned, 2 Breakout, 3 Reversal, 4 Small moves, 5 Range fade, 6 Range break
 #endif
 input bool SignalsOnly=true;             // Alerts on charts. Tester always simulates orders.
 
@@ -32,6 +32,7 @@ string fit="Waiting for closed bars";
 double fees=0;
 bool sampled=false;
 bool shortIndex=false;
+double rangeStop=0;
 int quarterHandle=INVALID_HANDLE;
 input bool IndexFilters=false; // M1/M5 reject spikes, exhaustion and weak breaks
 input int IndexRoute=0; // 0 both, 6 recovery only, 7 breakout only
@@ -462,6 +463,14 @@ bool ReadSetup(Frame &f,int &side,double &atr,int &which,double &lastClose)
    if(bias!=0 && side!=bias) side=0;
    decision=side==0 ? "No aligned "+EnumToString(f.tf)+" pattern" : "Confirmed "+EnumToString(f.tf)+" setup";
 #else
+   if(StrategyMode>=5)
+   {
+      side=RangeSignal(b,atr,StrategyMode);
+      which=StrategyMode;
+      rangeStop=side>0?b[0].low-0.15*atr:b[0].high+0.15*atr;
+      decision=side==0?"No channel signal":which==5?"Channel reversal":"Channel breakout";
+      return true;
+   }
    if(StrategyMode==4)
       which=bias!=0 && bias!=direction ? -2 : SmallMove(b,direction,fast,slow,atr);
    else which=Candidate(b,bias,direction,fast,slow,atr,StrategyMode);
@@ -523,7 +532,7 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
    double allowed=RemainingBudget(equity,equityAtOpen,peakEquity,existing,RiskPerTradePct);
    if(allowed<=0) { Report("No remaining risk budget."); return; }
    double entry=side>0 ? q.ask : q.bid;
-   double stop=PriceGrid(entry-side*2*atr,side<0);
+   double stop=PriceGrid(StrategyMode>=5?rangeStop:entry-side*2*atr,side<0);
    double target=PriceGrid(entry+side*2*MathAbs(entry-stop),side>0);
    double mark=side>0 ? q.bid : q.ask;
    if(stop<=0 || target<=0 || side*(mark-stop)<MinDistance() ||
@@ -609,7 +618,7 @@ void Evaluate(Frame &f,datetime now)
    {
       int sign=bias!=0 ? bias : side!=0 ? side : 1;
       double price=sign>0 ? quote.ask : quote.bid;
-      double sl=PriceGrid(price-sign*2*atr,sign<0);
+      double sl=PriceGrid(StrategyMode>=5 && side!=0?rangeStop:price-sign*2*atr,sign<0);
       double vol=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN),loss=0;
       double slip=MaxDeviationPoints*_Point;
       if(OrderCalcProfit(sign>0?ORDER_TYPE_BUY:ORDER_TYPE_SELL,_Symbol,vol,price+sign*slip,sl-sign*slip,loss))
@@ -631,6 +640,11 @@ void Evaluate(Frame &f,datetime now)
 
 bool InstrumentAllowed()
 {
+   if(StrategyMode>=5)
+   {
+      synthetic=(_Symbol=="Range Break 100 Index" || _Symbol=="Range Break 200 Index");
+      return synthetic && SignalTimeframe==PERIOD_M15;
+   }
    const string fx="|EURUSD|GBPUSD|USDJPY|XAUUSD|XAGUSD|AUDUSD|USDCAD|";
    baseCcy=SymbolInfoString(_Symbol,SYMBOL_CURRENCY_BASE);
    quoteCcy=SymbolInfoString(_Symbol,SYMBOL_CURRENCY_PROFIT);
@@ -664,7 +678,7 @@ int OnInit()
       quarterHandle=iMA(_Symbol,PERIOD_M15,50,0,MODE_EMA,PRICE_CLOSE);
       if(quarterHandle==INVALID_HANDLE) return INIT_FAILED;
    }
-   if(StrategyMode<0 || StrategyMode>4 || RiskPerTradePct<=0 || RiskPerTradePct>0.10 || CostReservePerLot<0 ||
+   if(StrategyMode<0 || StrategyMode>6 || RiskPerTradePct<=0 || RiskPerTradePct>0.10 || CostReservePerLot<0 ||
       MaxDeviationPoints<0 || MaxDeviationPoints>100 || ExtraSpreadPointsCap<0 ||
       StartHour<0 || EndHour>24 || EndHour<=StartHour || NewsWindowMinutes<1 ||
       NewsWindowMinutes>240 || (!shortIndex && SignalTimeframe!=PERIOD_M15 && SignalTimeframe!=PERIOD_H1))

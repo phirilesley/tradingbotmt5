@@ -82,3 +82,15 @@ test('index filters mirror both directions and disabled mode preserves signals',
   assert.equal(api.FilterIndex(b,d,-2,1,0,true),-2);
  }
 });
+
+test('V4 range signals separate reversals and breaks on both sides',()=>{
+  const check=(open,close,high,low,mode)=>api.RangeSignal([{open,close,high,low},...Array(20).fill({high:110,low:100})],2,mode);
+  assert.equal(check(100,101,102,99,5),1);
+  assert.equal(check(110,109,111,108,5),-1);
+  assert.equal(check(109,111,112,108,6),1);
+  assert.equal(check(101,99,102,98,6),-1);
+  assert.equal(check(100,101,102,99,6),0);
+  assert.equal(check(109,111,112,108,5),0);
+  assert.equal(check(100,101,106,98,5),0);
+  assert.equal(check(109,110.1,111,108,6),0);
+});

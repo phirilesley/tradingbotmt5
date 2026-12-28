@@ -299,3 +299,24 @@ int FilterIndex(BAR_SET,int side,int setup,double atr,int route,bool filters)
    }
    return setup;
 }
+
+// Range Break. The last closed bar tests a channel formed strictly before it.
+int RangeSignal(BAR_SET,double atr,int mode)
+{
+   if(atr<=0 || b[0].high-b[0].low>2.5*atr) return 0;
+   double lo=b[1].low,hi=b[1].high;
+   for(int i=2;i<=20;i++) { lo=MathMin(lo,b[i].low); hi=MathMax(hi,b[i].high); }
+   double body=b[0].close-b[0].open;
+   if(hi-lo<2*atr || MathAbs(body)<0.2*atr) return 0;
+   if(mode==5)
+   {
+      if(body>0 && b[0].low<=lo && b[0].close>lo && b[0].close<(hi+lo)/2) return 1;
+      if(body<0 && b[0].high>=hi && b[0].close<hi && b[0].close>(hi+lo)/2) return -1;
+   }
+   if(mode==6)
+   {
+      if(body>0 && b[0].close>hi+0.1*atr) return 1;
+      if(body<0 && b[0].close<lo-0.1*atr) return -1;
+   }
+   return 0;
+}

@@ -46,7 +46,8 @@ function replay(info,bot,start,end,multiplier,frame=null,early=false,route=0,fil
   const higher = hourly ? info.h4 : info.h1;
   const seconds = hourly ? 14400 : 3600;
   const synthetic=symbol.endsWith(' Index');
-  const minSpread = frame ? info.floorSpread : synthetic ? 1 : symbol.startsWith('EURUSD') ? 11 : 18;
+  const range=bot===15 || bot===16;
+  const minSpread = frame || range ? info.floorSpread : synthetic ? 1 : symbol.startsWith('EURUSD') ? 11 : 18;
   const adjust = (p,up) => (up ? Math.ceil(p/tick) : Math.floor(p/tick))*tick;
   // In the fee sensitivity run the EA still sizes with its USD 10 reserve.
   const reserve=multiplier===3 ? 0 : 10;
@@ -57,8 +58,8 @@ function replay(info,bot,start,end,multiplier,frame=null,early=false,route=0,fil
   const losses=[], daily=new Map();
   const from=Date.parse(start+'T00:00:00Z')/1000, to=Date.parse(end+'T00:00:00Z')/1000;
   const sample=candles.filter(b=>b.time>=from && b.time<to);
-  if(frame){
-    const step=frame==='m1'?60:300;
+  if(frame || range){
+    const step=range?900:frame==='m1'?60:300;
     assert.ok(sample.length>=0.98*(to-from)/step && sample[0].time-from<=step && to-sample.at(-1).time<=step);
   } else assert.ok(sample.length>1000 && sample[0].time-from<5*86400 && to-sample.at(-1).time<5*86400);
   function exit(mark,time) {
@@ -106,7 +107,8 @@ function replay(info,bot,start,end,multiplier,frame=null,early=false,route=0,fil
         const code=route===8 ? retest(history,side,trend,Math.sign(q.close-q.slow),atr) : api.FilterIndex(history,side,raw,atr,route,filters);
         if(raw>0 && code<0) reasons[code]=(reasons[code]??0)+1;
         rule=code>0?side:0;
-      } else if(bot>=5) {
+      } else if(range) rule=api.RangeSignal(history,atr,bot-10);
+      else if(bot>=5) {
         const bias=synthetic?(symbol.startsWith('Boom')?1:-1):0;
         rule=bot===9 ? (api.SmallMove(history,trend,ref.fast,ref.slow,atr)>0?trend:0) : api.Candidate(history,bias,trend,ref.fast,ref.slow,atr,bot-5)>0?trend:0;
       } else if(bot>=4){
@@ -115,10 +117,10 @@ function replay(info,bot,start,end,multiplier,frame=null,early=false,route=0,fil
           trend*(ref.rsi-50)>=2 && trend*(ref.rsi-50)<=20 ? trend : 0;
       } else rule=signal(history,bot,trend,ref.fast,ref.slow);
       const dir=Math.sign(rule);
-      const biasOK=!synthetic || dir===(symbol.startsWith('Boom') ? 1 : -1);
+      const biasOK=range || !synthetic || dir===(symbol.startsWith('Boom') ? 1 : -1);
       if(dir && biasOK && spread<=atr*(frame ? 0.25 : 0.12) && Math.abs(c.open-ref.close)<=atr*.4) {
         const quoted=dir>0 ? c.open+spread : c.open;
-        const stop=adjust(quoted-dir*2*atr,dir<0);
+        const stop=adjust(range?(dir>0?ref.low:ref.high)-dir*.15*atr:quoted-dir*2*atr,dir<0);
         
         const perLot=(Math.abs(quoted-stop)+20*point)*contract+reserve;
         const lots=api.RoundLots(api.RemainingBudget(equity,dayStart,peak,0,.10),perLot,minimum,maximum,step);
@@ -151,6 +153,19 @@ let count=0;
 for await (const line of createInterface({ input:process.stdin })) {
   const info=JSON.parse(line);
   for(const name of ['h4','h1','m15','m5','m1']) if(info[name]) info[name]=series(info[name]);
+  if(info.symbol.startsWith('Range Break')){
+    for(const [series,step] of [[info.m15,900],[info.h1,3600]])
+      for(let i=1;i<series.length;i++) assert.equal(series[i].time-series[i-1].time,step);
+    for(const bot of [15,16]) for(const multiplier of [1,2]){
+      for(const [start,end] of [['2026-01-01','2026-09-28'],...['2026-06-28','2026-09-28','2026-11-28','2026-12-21','2026-12-27'].map(x=>[x,'2026-12-28'])]){
+        const r=replay(info,bot,start,end,multiplier);
+        delete r.stats; delete r.reasons;
+        console.log(JSON.stringify(r));
+      }
+    }
+    count++;
+    continue;
+  }
   if(process.argv.includes('--windows')){
     for(const frame of ['m5','m1']){
       const data=info[frame],step=frame==='m1'?60:300;
