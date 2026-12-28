@@ -326,3 +326,37 @@ double RangeGross(double loss,double fee,double slipCost)
 {
    return 3*(loss+fee)+fee+slipCost;
 }
+
+// 7 adds near-edge reversals. 8 trend pullback. 9 breakout retest.
+int ExtraRange(BAR_SET,double atr,int mode)
+{
+   if(atr<=0 || b[0].high-b[0].low>2.5*atr) return 0;
+   double body=b[0].close-b[0].open;
+   if(MathAbs(body)<0.2*atr) return 0;
+   int start=mode==9?2:1;
+   double hi=b[start].high,lo=b[start].low;
+   for(int i=start+1;i<start+20;i++)
+   {
+      hi=MathMax(hi,b[i].high);
+      lo=MathMin(lo,b[i].low);
+   }
+   if(hi-lo<2*atr) return 0;
+   double c=b[0].close,h=b[0].high,l=b[0].low;
+   if(mode==7)
+   {
+      if(body>0 && l<=lo+0.35*atr && c>lo && c<(hi+lo)/2) return 1;
+      if(body<0 && h>=hi-0.35*atr && c<hi && c>(hi+lo)/2) return -1;
+   }
+   if(mode==8)
+   {
+      double move=b[2].close-b[12].close;
+      if(move>2*atr && b[1].close<b[1].open && body>0 && c>b[1].high && c<hi) return 1;
+      if(move< -2*atr && b[1].close>b[1].open && body<0 && c<b[1].low && c>lo) return -1;
+   }
+   if(mode==9 && b[1].high-b[1].low<=2.5*atr)
+   {
+      if(b[1].close>hi+0.1*atr && MathAbs(l-hi)<=0.25*atr && body>0 && c>hi) return 1;
+      if(b[1].close<lo-0.1*atr && MathAbs(h-lo)<=0.25*atr && body<0 && c<lo) return -1;
+   }
+   return 0;
+}

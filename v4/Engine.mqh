@@ -5,8 +5,10 @@
 input group "Execution"
 #ifdef CLASSIC_RULES
 const int StrategyMode=0;
+const bool RangeScanM5=false;
 #else
-input int StrategyMode=0; // 0 Auto, 1 Original aligned, 2 Breakout, 3 Reversal, 4 Small moves, 5 Range fade, 6 Range break
+input int StrategyMode=0; // Mode 5 edge, 6 break, 7 near, 8 trend, 9 retest, 10 mix
+input bool RangeScanM5=true; // Range M15 also checks M5
 #endif
 input bool SignalsOnly=true;             // Alerts on charts. Tester always simulates orders.
 
@@ -32,6 +34,7 @@ string fit="Waiting for closed bars";
 double fees=0;
 bool sampled=false;
 bool shortIndex=false;
+bool DualRange() { return StrategyMode>=5 && RangeScanM5; }
 double rangeStop=0;
 int quarterHandle=INVALID_HANDLE;
 input bool IndexFilters=false; // M1/M5 reject spikes, exhaustion and weak breaks
@@ -335,6 +338,7 @@ bool Portfolio(datetime now,double &risk)
       if(PositionGetTicket(i)==0) return false;
       string sym=PositionGetString(POSITION_SYMBOL);
       double sl=PositionGetDouble(POSITION_SL),lots=PositionGetDouble(POSITION_VOLUME);
+      if(StrategyMode>=5 && StringFind(sym,"Range Break ")==0) return false;
       if(sym==_Symbol || sl<=0 || lots<=0) return false;
       if(!synthetic && (SymbolInfoString(sym,SYMBOL_CURRENCY_BASE)=="USD" ||
          SymbolInfoString(sym,SYMBOL_CURRENCY_PROFIT)=="USD") && StringFind(sym,"Boom ")!=0 &&
@@ -465,10 +469,19 @@ bool ReadSetup(Frame &f,int &side,double &atr,int &which,double &lastClose)
 #else
    if(StrategyMode>=5)
    {
-      side=RangeSignal(b,atr,StrategyMode);
-      which=StrategyMode;
+      datetime current=iTime(_Symbol,f.tf,0);
+      for(int j=0;j<52;j++)
+         if(b[j].time!=current-(j+1)*PeriodSeconds(f.tf)) return false;
+      which=StrategyMode==10?7:StrategyMode;
+      side=which<=6?RangeSignal(b,atr,which):ExtraRange(b,atr,which);
+      while(StrategyMode==10 && side==0 && which<9)
+      {
+         which++;
+         side=ExtraRange(b,atr,which);
+      }
       rangeStop=side>0?b[0].low-0.15*atr:b[0].high+0.15*atr;
-      decision=side==0?"No channel signal":which==5?"Channel reversal":"Channel breakout";
+      decision=EnumToString(f.tf)+" "+(side==0?"No qualifying signal":which==5?"Edge reversal":
+         which==6?"Channel breakout":which==7?"Near-edge turn":which==8?"Trend continuation":"Breakout retest");
       return true;
    }
    if(StrategyMode==4)
@@ -687,7 +700,7 @@ int OnInit()
       quarterHandle=iMA(_Symbol,PERIOD_M15,50,0,MODE_EMA,PRICE_CLOSE);
       if(quarterHandle==INVALID_HANDLE) return INIT_FAILED;
    }
-   if(StrategyMode<0 || StrategyMode>6 || RiskPerTradePct<=0 || RiskPerTradePct>0.10 || CostReservePerLot<0 ||
+   if(StrategyMode<0 || StrategyMode>10 || RiskPerTradePct<=0 || RiskPerTradePct>0.10 || CostReservePerLot<0 ||
       MaxDeviationPoints<0 || MaxDeviationPoints>100 || ExtraSpreadPointsCap<0 ||
       StartHour<0 || EndHour>24 || EndHour<=StartHour || NewsWindowMinutes<1 ||
       NewsWindowMinutes>240 || (!shortIndex && SignalTimeframe!=PERIOD_M15 && SignalTimeframe!=PERIOD_H1))
@@ -705,10 +718,11 @@ int OnInit()
    broker.SetAsyncMode(false);
    ENUM_TIMEFRAMES tf=BOT==PULLBACK ? PERIOD_H1 : BOT==CROSSOVER ? PERIOD_M15 : SignalTimeframe;
    if(!InitFrame(mainFrame,tf,tf==PERIOD_H1 ? PERIOD_H4 : PERIOD_H1)) return INIT_FAILED;
+   if(DualRange() && !InitFrame(secondFrame,PERIOD_M5,PERIOD_H1)) return INIT_FAILED;
    if(BOT==CROSSOVER && !InitFrame(secondFrame,PERIOD_H1,PERIOD_H4)) return INIT_FAILED;
    if((!tester || MQLInfoInteger(MQL_VISUAL_MODE)) && !EventSetTimer(2)) return INIT_FAILED;
    if(tester && !synthetic) Print("Tester has no calendar. News filter bypassed.");
-   Print(StrategyMode>=5?"Ready 3R ":"Ready ",_Symbol," ID ",eaMagic," risk state ",scope," signals only ",ObserveOnly());
+   Print(DualRange()?"Ready 3R M15+M5 ":StrategyMode>=5?"Ready 3R ":"Ready ",_Symbol," ID ",eaMagic," risk state ",scope," signals only ",ObserveOnly());
    return INIT_SUCCEEDED;
 }
 
@@ -717,7 +731,7 @@ void OnDeinit(const int reason)
    EventKillTimer();
    if(quarterHandle!=INVALID_HANDLE) IndicatorRelease(quarterHandle);
    ReleaseFrame(mainFrame);
-   if(BOT==CROSSOVER) ReleaseFrame(secondFrame);
+   if(BOT==CROSSOVER || DualRange()) ReleaseFrame(secondFrame);
    Comment("");
 }
 
@@ -740,7 +754,7 @@ bool Monitor(datetime now)
 void OnTimer()
 {
    if(!tester) Monitor(TimeCurrent());
-   Comment("V4  |  ",_Symbol,"  ",BOT==CROSSOVER?"M15 + H1":EnumToString(mainFrame.tf),"  |  ",tester?"TEST":ObserveOnly()?"WATCH ONLY":"DEMO",
+   Comment("V4  |  ",_Symbol,"  ",DualRange()?"M15 + M5":BOT==CROSSOVER?"M15 + H1":EnumToString(mainFrame.tf),"  |  ",tester?"TEST":ObserveOnly()?"WATCH ONLY":"DEMO",
       "\nMarket   ",regime,"    Checked   ",TimeToString(checkedAt),
       "\nSetup   ",decision,"    Mode ",StrategyMode,
       "\nStatus   ",TerminalInfoInteger(TERMINAL_CONNECTED)?panelMessage:"Disconnected",
@@ -756,5 +770,5 @@ void OnTick()
    if(!Monitor(now)) return;
    if(PositionSelect(_Symbol)) { if(StringFind(panelMessage,"unconfirmed")<0) Report("Position open - new entries blocked"); return; }
    Evaluate(mainFrame,now);
-   if(BOT==CROSSOVER && !PositionSelect(_Symbol) && stopped==0) Evaluate(secondFrame,now);
+   if((BOT==CROSSOVER || DualRange()) && !PositionSelect(_Symbol) && stopped==0) Evaluate(secondFrame,now);
 }

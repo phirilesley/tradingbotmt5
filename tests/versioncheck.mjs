@@ -100,3 +100,25 @@ test('Range target covers three times reserved loss after estimated costs',()=>{
     assert.ok(Math.abs((gross-fee-slip)*lots-3*(loss+fee)*lots)<1e-8);
   }
 });
+
+test('Range alternatives distinguish near touches, trend and retest in both directions',()=>{
+  const bar=(open,close,low,high)=>({open,close,low,high});
+  const h=Array.from({length:52},()=>bar(105,105,100,110));
+  function mirrored(mode){
+    assert.equal(api.ExtraRange(h,2,mode),1);
+    assert.equal(api.ExtraRange(h.map(b=>bar(210-b.open,210-b.close,210-b.high,210-b.low)),2,mode),-1);
+  }
+  h[0]=bar(101,102,100.5,103);
+  assert.equal(api.RangeSignal(h,2,5),0);
+  mirrored(7);
+  h[0]=bar(106,109,105,109);
+  h[1]=bar(107,106,105,108);
+  h[2]=bar(106,109,106,109);
+  h[12]=bar(103,102,101,104);
+  mirrored(8);
+  h[0]=bar(110,112,109.8,113);
+  h[1]=bar(109,111,108,112);
+  mirrored(9);
+  h[1].close=110;
+  assert.equal(api.ExtraRange(h,2,9),0);
+});
