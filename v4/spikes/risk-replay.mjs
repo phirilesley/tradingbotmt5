@@ -27,6 +27,8 @@ for(const line of fs.readFileSync(process.argv[2],'utf8').trim().split(/\r?\n/))
   if([...m,...h,...a].some(x=>!x))continue;
   const atr=api.PriorATR(b),s=spread(i);
   if(s>atr||Math.abs(open-b[0].close)>.4*atr)continue;
+  // Require the closed minute to break the prior candle in the entry direction.
+  if(process.argv.includes('--confirm') && d*(b[0].close-(d>0?b[1].high:b[1].low))<=0)continue;
   for(let v=1;v<=3;v++)if(decide(b,m,h,a,d,v)>0)setups[v].push(i);
  }
  const [maximum,margin]={'Boom 500 Index':[190,16.46],'Crash 500 Index':[290,7.59],'Crash 100 Index':[80,31.29]}[sym];

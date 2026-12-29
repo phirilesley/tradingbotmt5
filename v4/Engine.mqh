@@ -42,6 +42,7 @@ const int IndexRoute=0;
 const double IndexTargetUSD=4;
 double SpikeDay(){return RiskChoice==CAUTIOUS?10:DailyLimit;}
 double Ratio(){return RiskChoice==CAUTIOUS?3:RewardMultiple;}
+#include "SpikeMap.mqh"
 #else
 #ifdef CLASSIC_RULES
 const int StrategyMode=0;
@@ -508,6 +509,7 @@ bool ReadSetup(Frame &f,int &side,double &atr,int &which,double &lastClose)
    atr=PriorATR(one);
    lastClose=one[0].close;
    which=SpikeDecision(one,five,hour,day,bias,SpikeVariant);
+   SpikeMap(five,start,bias,atr,which);
    side=which>0?bias:0;
    regime=bias>0?"Boom M1":"Crash M1";
    decision=which==-1?"H1 trend":which==-2?"Daily direction":which==-3?"Large spike":
@@ -766,6 +768,9 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
       return;
    }
    double actual=PositionGetDouble(POSITION_VOLUME);
+#ifdef SPIKE_RESEARCH
+   SpikeFill(broker.ResultDeal(),side,(datetime)PositionGetInteger(POSITION_TIME),PositionGetDouble(POSITION_PRICE_OPEN));
+#endif
    if(!OrderCalcProfit(type,_Symbol,actual,PositionGetDouble(POSITION_PRICE_OPEN),
       PositionGetDouble(POSITION_SL)-side*slip,pnl) || !MathIsValidNumber(pnl) ||
       pnl>=0 || -pnl+actual*fees>allowed+0.001)
@@ -907,6 +912,9 @@ int OnInit()
 
 void OnDeinit(const int reason)
 {
+#ifdef SPIKE_RESEARCH
+   if(MapVisible()) ObjectsDeleteAll(0,"V4.SpikeMap.");
+#endif
    EventKillTimer();
    if(quarterHandle!=INVALID_HANDLE) IndicatorRelease(quarterHandle);
    ReleaseFrame(mainFrame);
@@ -951,6 +959,9 @@ void OnTimer()
    Comment("V4  |  ",_Symbol,"  ",DualRange()?"M15 + M5":BOT==CROSSOVER?"M15 + H1":EnumToString(mainFrame.tf),"  |  ",tester?"TEST":ObserveOnly()?"WATCH ONLY":"DEMO",
       "\nMarket   ",regime,"    Checked   ",TimeToString(checkedAt),
       "\nSetup   ",decision,"    Mode ",StrategyMode,
+#ifdef SPIKE_RESEARCH
+      spikeMapText,
+#endif
       "\nStatus   ",TerminalInfoInteger(TERMINAL_CONNECTED)?panelMessage:"Disconnected",
       "\nEquity $",DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY),2),
       StrategyMode>=5?slots:"    Risk up to $2",limits,

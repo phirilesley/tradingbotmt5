@@ -114,3 +114,9 @@ Separate preliminary paper model and Telegram tracker use py scanner.py with opt
 Default is alerts only. Cautious uses the smallest lot with a $2 combined budget, $10 daily threshold and 3x target. A/B/C budget $10/$25/$50 per entry. Custom uses the entered dollar budget. D uses exact lots and has variable risk. Unsupported volumes are skipped. Outside Cautious, zero disables the corresponding daily threshold or target. Remaining daily room can limit larger plans. Stops, time exit and peak equity guard remain. One to three slots allow later qualifying entries. Losses can exceed estimates.
 
 Run node v4/spikes/risk-replay.mjs with the exported spikes.jsonl path and save stdout as UTF-8 risk-results.csv in v4/spikes. Run py v4/spikes/report.py to rebuild the comparison. Offline M1 simulations use estimated fees, spread, execution and margin. The overlapping 1, 7, 28 and 56 day samples ending before Dec 29 2026 are exploratory. Verify separately in MT5 using real ticks and fresh demo data.
+
+### V4 spike chart preview
+
+Show V4 watch zone, setup and filled orders draws an outline around the previous 12 reference M5 bars' support (Boom) or resistance (Crash), plus or minus half the prior M1 ATR. The bot checks the last five M1 extremes and a close back across the level. A setup must still pass risk and order checks. The pullback strategy has no zone. Hover over a V4 fill arrow for the confirmed opening price. Markers cover this session only. External indicator drawings are independent.
+
+The optional offline --confirm flag on risk-replay.mjs requires a completed M1 close beyond the prior high for buys or prior low for sells. See confirmation.csv alongside risk-results.csv. The filter remains experimental and is excluded from EA execution.
