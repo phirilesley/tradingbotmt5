@@ -3,6 +3,14 @@
 
 // Shared across this suite in ONE terminal on ONE hedging account.
 input group "Execution"
+#ifdef SPIKE_RESEARCH
+const int StrategyMode=11;
+const bool RangeScanM5=false;
+const ENUM_TIMEFRAMES SignalTimeframe=PERIOD_M1;
+input int SpikeVariant=3; // 1 zone turn, 2 impulse pullback, 3 M/W + daily
+input bool SignalsOnly=true; // Tester always trades. False enables DEMO orders.
+input double CostReservePerLot=1.0; // Estimate only, USD per round trip
+#else
 #ifdef CLASSIC_RULES
 const int StrategyMode=0;
 const bool RangeScanM5=false;
@@ -12,14 +20,17 @@ input bool RangeScanM5=true; // Range M15 also checks M5
 #endif
 input bool SignalsOnly=true;             // Alerts on charts. Tester always simulates orders.
 
+input double CostReservePerLot=10.0;
+input ENUM_TIMEFRAMES SignalTimeframe=PERIOD_M15;
+#endif
 input double RiskPerTradePct=0.10;       // Can reduce, cannot exceed 0.10%
 input int MaxDeviationPoints=10;
-input double CostReservePerLot=10.0;     // Account currency, estimated round trip
+
 input int ExtraSpreadPointsCap=0;        // 0 relies on relative spread filter
 input int StartHour=7;                   // Server time for FX and metals
 input int EndHour=21;
 input int NewsWindowMinutes=30;          // High importance, both sides of event
-input ENUM_TIMEFRAMES SignalTimeframe=PERIOD_M15; // M1/M5 index, otherwise M15/H1
+
 
 CTrade broker;
 const ulong legacyMagic=26121801;
@@ -36,7 +47,11 @@ bool sampled=false;
 bool shortIndex=false;
 bool DualRange() { return StrategyMode>=5 && RangeScanM5; }
 double rangeStop=0;
-input int RangeSlots=3; // Range positions sharing $2, 1 to 3
+#ifdef SPIKE_RESEARCH
+const int RangeSlots=1;
+#else
+input int RangeSlots=3;
+#endif // Range positions sharing $2, 1 to 3
 bool MultiRange() { return StrategyMode>=5 && RangeSlots>1; }
 int quarterHandle=INVALID_HANDLE;
 input bool IndexFilters=false; // M1/M5 reject spikes, exhaustion and weak breaks
@@ -171,7 +186,11 @@ bool Store(string name,double value)
 
 bool Managed(ulong id)
 {
+#ifdef SPIKE_RESEARCH
+   return id==eaMagic;
+#else
    return (id>26122040 && id<=26122044) || id==26121904;
+#endif
 }
 
 bool Accepted(bool sent,string operation)
@@ -433,6 +452,34 @@ bool BarsReady(ENUM_TIMEFRAMES tf,MqlRates &bars[])
 
 bool ReadSetup(Frame &f,int &side,double &atr,int &which,double &lastClose)
 {
+#ifdef SPIKE_RESEARCH
+   MqlRates one[],five[],hour[],day[];
+   ArraySetAsSeries(one,true); ArraySetAsSeries(five,true);
+   ArraySetAsSeries(hour,true); ArraySetAsSeries(day,true);
+   datetime start=iTime(_Symbol,PERIOD_M1,0);
+   datetime before=start-60;
+   datetime m5=before-before%300-300;
+   datetime h1=start-start%3600-3600;
+   datetime d1=start-start%86400-86400;
+   if(CopyRates(_Symbol,PERIOD_M1,1,200,one)!=200 ||
+      CopyRates(_Symbol,PERIOD_M5,m5,12,five)!=12 ||
+      CopyRates(_Symbol,PERIOD_H1,h1,40,hour)!=40 ||
+      CopyRates(_Symbol,PERIOD_D1,d1,1,day)!=1 ||
+      one[0].time!=before || one[199].time!=start-12000 ||
+      five[0].time!=m5 || five[11].time!=m5-3300 ||
+      hour[0].time!=h1 || hour[39].time!=h1-39*3600 || day[0].time!=d1) return false;
+   atr=PriorATR(one);
+   lastClose=one[0].close;
+   which=SpikeDecision(one,five,hour,day,bias,SpikeVariant);
+   side=which>0?bias:0;
+   regime=bias>0?"Boom M1":"Crash M1";
+   decision=which==-1?"H1 trend":which==-2?"Daily direction":which==-3?"Large spike":
+      which==-4?"Outside M5 zone":which==-5?"Waiting for TRIX turn":which==-6?"No impulse retest":
+      which==-7?"No second swing":side>0?"Boom buy setup":"Crash sell setup";
+   rangeStop=bias>0?one[0].low:one[0].high;
+   for(int j=1;j<5;j++) rangeStop=bias>0?MathMin(rangeStop,one[j].low):MathMax(rangeStop,one[j].high);
+   return atr>0;
+#else
    MqlRates b[];
    ENUM_TIMEFRAMES higher=f.tf==PERIOD_H1 ? PERIOD_H4 : PERIOD_H1;
    double fast,slow,trend;
@@ -514,6 +561,7 @@ bool ReadSetup(Frame &f,int &side,double &atr,int &which,double &lastClose)
    side=which>0 ? direction : 0;
 #endif
    return true;
+#endif
 }
 
 void Manage(datetime now)
@@ -534,6 +582,11 @@ void Manage(datetime now)
          Accepted(broker.PositionClose(ticket),"Close unprotected position");
          continue;
       }
+#ifdef SPIKE_RESEARCH
+      if(now-PositionGetInteger(POSITION_TIME)>=1800)
+         Accepted(broker.PositionClose(ticket),"Spike time exit");
+      continue;
+#endif
       if(tp<=0 || (tp-open)*side<=0) continue;
       double mark=side>0 ? q.bid : q.ask;
       double gain=0;
@@ -554,6 +607,9 @@ void Manage(datetime now)
 void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
 {
    datetime now=TimeCurrent();
+#ifdef SPIKE_RESEARCH
+   if(PositionsTotal()>0 || now-bar>15) { Report("Account occupied or late signal"); return; }
+#endif
    double existing=0,committed=0;
    int count=0;
    if(!Portfolio(now,existing,side,bar,count,committed))
@@ -562,7 +618,7 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
    MqlTick q;
    if(!FreshTick(_Symbol,now,q) || iTime(_Symbol,f.tf,0)!=bar || now-bar>60) { Report("Stale quote or entry window expired"); return; }
    double spread=q.ask-q.bid;
-   if(spread>atr*(shortIndex?0.25:0.12) || (ExtraSpreadPointsCap>0 && spread>ExtraSpreadPointsCap*_Point) ||
+   if(spread>atr*(StrategyMode==11?1.0:shortIndex?0.25:0.12) || (ExtraSpreadPointsCap>0 && spread>ExtraSpreadPointsCap*_Point) ||
       MathAbs(q.bid-lastClose)>atr*0.4)
    { Report("Wide spread or opening gap. Skipped."); return; }
    double equity=AccountInfoDouble(ACCOUNT_EQUITY);
@@ -572,6 +628,10 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
    if(StrategyMode>=5) allowed=RangeBudget(allowed,committed,count,RangeSlots);
    if(allowed<=0) { Report("No remaining risk budget."); return; }
    double entry=side>0 ? q.ask : q.bid;
+#ifdef SPIKE_RESEARCH
+   double pad=RangeClearance(MinDistance(),spread,MaxDeviationPoints*_Point)+_Point;
+   rangeStop=side>0?MathMin(rangeStop-_Point,q.bid-pad):MathMax(rangeStop+spread+_Point,q.ask+pad);
+#endif
    double stop=PriceGrid(StrategyMode>=5?rangeStop:entry-side*2*atr,side<0);
    double target=PriceGrid(entry+side*2*MathAbs(entry-stop),side>0);
    double mark=side>0 ? q.bid : q.ask;
@@ -587,6 +647,9 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
    double lots=NormalizeDouble(RoundLots(allowed,-pnl+fees,
       SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN),SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MAX),
       SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP)),8);
+#ifdef SPIKE_RESEARCH
+   if(lots>0) lots=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+#endif
    if(lots<=0)
    {
       double minimumRisk=(-pnl+fees)*SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
@@ -637,7 +700,7 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
    }
    // Consume before send. Never blindly resubmit an ambiguous transaction.
    string key="b"+IntegerToString((long)eaMagic)+"."+IntegerToString((int)f.tf)+"."+_Symbol;
-   if(StrategyMode>=5) key="rb."+_Symbol;
+   if(StrategyMode>=5) key=(StrategyMode==11?"sp.":"rb.")+_Symbol;
    if(GlobalVariableCheck(scope+key) && GlobalVariableGet(scope+key)>=bar) { Report("Duplicate entry blocked"); return; }
    if(!Store(key,(double)bar)) return;
    GlobalVariablesFlush();
@@ -713,6 +776,12 @@ void Evaluate(Frame &f,datetime now)
 
 bool InstrumentAllowed()
 {
+#ifdef SPIKE_RESEARCH
+   synthetic=true;
+   bias=_Symbol=="Boom 500 Index"?1:-1;
+   return (_Symbol=="Boom 500 Index" || _Symbol=="Crash 500 Index" || _Symbol=="Crash 100 Index") &&
+      SpikeVariant>=1 && SpikeVariant<=3 && CostReservePerLot>=1.0;
+#endif
    if(StrategyMode>=5)
    {
       synthetic=(_Symbol=="Range Break 100 Index" || _Symbol=="Range Break 200 Index");
@@ -743,7 +812,7 @@ int OnInit()
       AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
    { Print("Requires a USD hedging account. Demo protection or account check failed."); return INIT_FAILED; }
    if(!InstrumentAllowed()) { Print("Unsupported instrument ",_Symbol); return INIT_FAILED; }
-   shortIndex=SignalTimeframe==PERIOD_M1 || SignalTimeframe==PERIOD_M5;
+   shortIndex=StrategyMode!=11 && (SignalTimeframe==PERIOD_M1 || SignalTimeframe==PERIOD_M5);
    if(shortIndex)
    {
       if((_Symbol!="Boom 500 Index" && _Symbol!="Crash 500 Index") || !synthetic ||
@@ -751,10 +820,13 @@ int OnInit()
       quarterHandle=iMA(_Symbol,PERIOD_M15,50,0,MODE_EMA,PRICE_CLOSE);
       if(quarterHandle==INVALID_HANDLE) return INIT_FAILED;
    }
-   if(RangeSlots<1 || RangeSlots>3 || StrategyMode<0 || StrategyMode>10 || RiskPerTradePct<=0 || RiskPerTradePct>0.10 || CostReservePerLot<0 ||
+#ifndef SPIKE_RESEARCH
+   if(StrategyMode==11) return INIT_PARAMETERS_INCORRECT;
+#endif
+   if(RangeSlots<1 || RangeSlots>3 || StrategyMode<0 || StrategyMode>11 || RiskPerTradePct<=0 || RiskPerTradePct>0.10 || CostReservePerLot<0 ||
       MaxDeviationPoints<0 || MaxDeviationPoints>100 || ExtraSpreadPointsCap<0 ||
       StartHour<0 || EndHour>24 || EndHour<=StartHour || NewsWindowMinutes<1 ||
-      NewsWindowMinutes>240 || (!shortIndex && SignalTimeframe!=PERIOD_M15 && SignalTimeframe!=PERIOD_H1))
+      NewsWindowMinutes>240 || (StrategyMode!=11 && !shortIndex && SignalTimeframe!=PERIOD_M15 && SignalTimeframe!=PERIOD_H1))
       return INIT_PARAMETERS_INCORRECT;
    uint hash=0;
    for(int i=0;i<StringLen(server);i++) hash=hash*31+StringGetCharacter(server,i);
@@ -762,7 +834,10 @@ int OnInit()
 #ifdef CLASSIC_RULES
    eaMagic=26122040+BOT;
 #else
-   eaMagic=26121904;
+   eaMagic=StrategyMode==11?26122911:26121904;
+#endif
+#ifdef SPIKE_RESEARCH
+   scope="SP4."+IntegerToString(account)+"."+IntegerToString(hash)+".";
 #endif
    broker.SetExpertMagicNumber(eaMagic);
    broker.SetDeviationInPoints(MaxDeviationPoints);
@@ -773,7 +848,7 @@ int OnInit()
    if(BOT==CROSSOVER && !InitFrame(secondFrame,PERIOD_H1,PERIOD_H4)) return INIT_FAILED;
    if((!tester || MQLInfoInteger(MQL_VISUAL_MODE)) && !EventSetTimer(2)) return INIT_FAILED;
    if(tester && !synthetic) Print("Tester has no calendar. News filter bypassed.");
-   if(StrategyMode>=5) Print("Range slots ",RangeSlots," shared USD 2, guarded stops");
+   if(StrategyMode>=5 && StrategyMode!=11) Print("Range slots ",RangeSlots," shared USD 2, guarded stops");
    Print(DualRange()?"Ready 3R M15+M5 ":StrategyMode>=5?"Ready 3R ":"Ready ",_Symbol," ID ",eaMagic," risk state ",scope," signals only ",ObserveOnly());
    return INIT_SUCCEEDED;
 }
@@ -807,7 +882,8 @@ void OnTimer()
 {
    if(!tester) Monitor(TimeCurrent());
    string slots="";
-   if(StrategyMode>=5)
+   if(StrategyMode==11) slots="   Spike | $2 cap | 30 min exit";
+   else if(StrategyMode>=5)
    {
       int used=0;
       for(int i=PositionsTotal()-1;i>=0;i--)
