@@ -374,3 +374,40 @@ double RangeClearance(double minimum,double spread,double slip)
 {
    return minimum+MathMax(spread,2*slip);
 }
+
+// SpikeReversalEA presets: cautious, A, B, C, D (fixed), custom.
+double SpikeCash(int mode,double custom)
+{
+   if(mode==0) return 2;
+   if(mode==1) return 10;
+   if(mode==2) return 25;
+   if(mode==3) return 50;
+   if(mode==5) return custom;
+   return 0;
+}
+
+double SpikeRoom(int mode,double cash,int slots,double used,double openRisk,double equity,double peak,double start,double daily)
+{
+   double room=equity-peak*0.95-openRisk;
+   if(daily>0) room=MathMin(room,equity-start+daily-openRisk);
+   if(mode==0) room=MathMin(room,MathMin(2-used,equity*0.001));
+   else if(mode!=4) room=MathMin(room,MathMin(cash,cash*slots-used));
+   return MathMax(0,room);
+}
+
+double SpikeSize(int mode,double requested,double room,double cost,double minimum,double maximum,double step)
+{
+   if(room<=0 || cost<=0 || step<=0) return 0;
+   if(mode==0) return minimum*cost<=room?minimum:0;
+   if(mode!=4) return RoundLots(room,cost,minimum,maximum,step);
+   if(requested<minimum || requested>maximum || requested*cost>room ||
+      MathAbs(requested/step-MathFloor(requested/step+0.5))>0.000001) return 0;
+   return requested;
+}
+
+int SpikeHalt(double equity,double peak,double start,double daily,int prior,bool rollover)
+{
+   if(prior==2 || equity<=peak*0.95) return 2;
+   if((!rollover && prior==1) || (daily>0 && equity<=start-daily)) return 1;
+   return 0;
+}

@@ -143,3 +143,24 @@ test('09:15 rejected stop fails buffered distance on both sides',()=>{
   assert.ok(69698.5-69674.8>min);
   assert.ok(api.RangeClearance(6.7,3,1)>min);
 });
+
+test('Spike risk choices, daily limit and peak protection',()=>{
+  assert.deepEqual([0,1,2,3,4,5].map(m=>api.SpikeCash(m,17)),[2,10,25,50,0,17]);
+  assert.equal(api.SpikeRoom(3,50,3,0,0,10000,10000,10000,10),10);
+  assert.equal(api.SpikeRoom(3,50,3,0,0,10000,10000,10000,0),50);
+  assert.ok(Math.abs(api.SpikeRoom(0,2,3,1.6,2,10000,10000,10000,10)-.4)<1e-8);
+  assert.equal(api.SpikeHalt(9990,10000,10000,10,0,false),1);
+  assert.equal(api.SpikeHalt(9990,10000,10000,0,0,false),0);
+  assert.equal(api.SpikeHalt(9500,10000,10000,0,0,false),2);
+  assert.equal(api.SpikeHalt(9990,10000,10000,0,1,false),1);
+});
+test('Spike lot limits reject invalid fixed sizes without upsizing',()=>{
+  assert.equal(api.SpikeSize(4,.1,500,30,.2,190,.01),0);
+  assert.equal(api.SpikeSize(4,.1,500,30,.1,80,.01),.1);
+  assert.equal(api.SpikeSize(4,.105,500,30,.1,80,.01),0);
+  assert.equal(api.SpikeSize(4,.1,2,30,.1,80,.01),0);
+  for(const m of [0,1,2,3,5]) for(const price of [.5,3,19,100,1000]){
+    const limit=api.SpikeCash(m,17);
+    assert.ok(api.SpikeSize(m,.1,limit,price,.2,190,.01)*price<=limit+1e-8);
+  }
+});

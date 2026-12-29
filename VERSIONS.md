@@ -108,3 +108,9 @@ Independent demo-only EA. Select TradingBot V4 / SpikeReversalEA in Strategy Tes
 In v4/spikes run py export_history.py > bars.jsonl with MetaTrader5 and numpy on an open USD demo, then node replay.mjs bars.jsonl. replay.csv uses the exported December 29 snapshot. Dates UTC, end exclusive, windows overlap. M1 offline approximation uses SpikeDecision and modeled stops, 10 points each way, $1 per lot reserve charged, spread floor from snapshot, stop first, cooldown and daily realized-loss filter. No broker fills, tick chronology, margin or native execution validation. Only five trades for the positive sample.
 
 Separate preliminary paper model and Telegram tracker use py scanner.py with optional --watch. Local folder %LOCALAPPDATA%\V4SpikeWatch takes single-channel result.json or manual.csv with time,symbol,side,inferred in Zimbabwe local time. Over-budget outcomes are hypothetical. Its earlier TRIX model uses no commission, 30 minutes and a 3R target. Not the EA replay. Do not publish local data.
+
+### V4 SpikeReversalEA demo risk menu
+
+Default is alerts only. Cautious uses the smallest lot with a $2 combined budget, $10 daily threshold and 3x target. A/B/C budget $10/$25/$50 per entry. Custom uses the entered dollar budget. D uses exact lots and has variable risk. Unsupported volumes are skipped. Outside Cautious, zero disables the corresponding daily threshold or target. Remaining daily room can limit larger plans. Stops, time exit and peak equity guard remain. One to three slots allow later qualifying entries. Losses can exceed estimates.
+
+Run node v4/spikes/risk-replay.mjs with the exported spikes.jsonl path and save stdout as UTF-8 risk-results.csv in v4/spikes. Run py v4/spikes/report.py to rebuild the comparison. Offline M1 simulations use estimated fees, spread, execution and margin. The overlapping 1, 7, 28 and 56 day samples ending before Dec 29 2026 are exploratory. Verify separately in MT5 using real ticks and fresh demo data.
