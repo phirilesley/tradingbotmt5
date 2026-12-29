@@ -36,6 +36,8 @@ bool sampled=false;
 bool shortIndex=false;
 bool DualRange() { return StrategyMode>=5 && RangeScanM5; }
 double rangeStop=0;
+input int RangeSlots=3; // Range positions sharing $2, 1 to 3
+bool MultiRange() { return StrategyMode>=5 && RangeSlots>1; }
 int quarterHandle=INVALID_HANDLE;
 input bool IndexFilters=false; // M1/M5 reject spikes, exhaustion and weak breaks
 input int IndexRoute=0; // 0 both, 6 recovery only, 7 breakout only
@@ -329,7 +331,7 @@ bool LossPause(datetime now)
 
 // Count remaining downside from current mark to each existing stop, including
 // manual positions. Block overlapping USD bets, unprotected risk and pending orders.
-bool Portfolio(datetime now,double &risk)
+bool Portfolio(datetime now,double &risk,int side,datetime bar,int &count,double &committed)
 {
    risk=0;
    if(OrdersTotal()>0) return false;
@@ -338,7 +340,28 @@ bool Portfolio(datetime now,double &risk)
       if(PositionGetTicket(i)==0) return false;
       string sym=PositionGetString(POSITION_SYMBOL);
       double sl=PositionGetDouble(POSITION_SL),lots=PositionGetDouble(POSITION_VOLUME);
-      if(StrategyMode>=5 && StringFind(sym,"Range Break ")==0) return false;
+      if(StrategyMode>=5 && StringFind(sym,"Range Break ")==0)
+      {
+         // Only add on later signals for this EA and symbol. Never hedge or average down.
+         if(sym!=_Symbol || (ulong)PositionGetInteger(POSITION_MAGIC)!=eaMagic ||
+            sl<=0 || lots<=0 || PositionGetDouble(POSITION_TP)<=0 ||
+            PositionGetInteger(POSITION_TIME)>=bar || ++count>=RangeSlots) return false;
+         int dir=PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY?1:-1;
+         double open=PositionGetDouble(POSITION_PRICE_OPEN);
+         MqlTick tick;
+         if(dir!=side || !FreshTick(sym,now,tick)) return false;
+         double mark=dir>0?tick.bid:tick.ask;
+         if(dir*(mark-open)<0 || dir*(mark-sl)<=0) return false;
+         double worst=sl-dir*MaxDeviationPoints*_Point,fromMark=0,fromOpen=0;
+         ENUM_ORDER_TYPE kind=dir>0?ORDER_TYPE_BUY:ORDER_TYPE_SELL;
+         if(!OrderCalcProfit(kind,sym,lots,open,worst,fromOpen) ||
+            !OrderCalcProfit(kind,sym,lots,mark,worst,fromMark) ||
+            !MathIsValidNumber(fromOpen) || !MathIsValidNumber(fromMark)) return false;
+         double cost=lots*fees+MathMax(0.0,-PositionGetDouble(POSITION_SWAP));
+         committed+=MathMax(0.0,-fromOpen)+cost;
+         risk+=MathMax(0.0,-fromMark)+cost;
+         continue;
+      }
       if(sym==_Symbol || sl<=0 || lots<=0) return false;
       if(!synthetic && (SymbolInfoString(sym,SYMBOL_CURRENCY_BASE)=="USD" ||
          SymbolInfoString(sym,SYMBOL_CURRENCY_PROFIT)=="USD") && StringFind(sym,"Boom ")!=0 &&
@@ -518,9 +541,10 @@ void Manage(datetime now)
          _Symbol,PositionGetDouble(POSITION_VOLUME),open,mark,gain) || gain<(shortIndex?1.0:1.5)) continue;
       double scale=gain/MathAbs(mark-open);
       double next=PriceGrid(shortIndex?IndexStop(side,open,mark,sl,scale):DollarStop(side,open,mark,sl,scale),side<0);
-      if(side*(tp-mark)<MinDistance()) continue;
+      double guard=StrategyMode>=5?RangeClearance(MinDistance(),q.ask-q.bid,MaxDeviationPoints*_Point):MinDistance();
+      if(side*(tp-mark)<guard) continue;
       if(next<=0 || side*(next-sl)<0.5*SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE) ||
-         side*(mark-next)<MinDistance()) continue;
+         side*(mark-next)<guard) continue;
       if(!Accepted(broker.PositionModify(ticket,next,tp),"Trailing stop") ||
          !PositionSelectByTicket(ticket) || MathAbs(PositionGetDouble(POSITION_SL)-next)>0.5*_Point)
          Report("Stop update unconfirmed. Rechecking.");
@@ -530,8 +554,10 @@ void Manage(datetime now)
 void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
 {
    datetime now=TimeCurrent();
-   double existing=0;
-   if(!Portfolio(now,existing)) { Report("Exposure, pending order or missing stop. Skipped."); return; }
+   double existing=0,committed=0;
+   int count=0;
+   if(!Portfolio(now,existing,side,bar,count,committed))
+   { Report(MultiRange()?"Check slots, direction, open losses or pending orders":"Exposure, pending order or missing stop. Skipped."); return; }
    if(LossPause(now)) { Report("Loss cooldown."); return; }
    MqlTick q;
    if(!FreshTick(_Symbol,now,q) || iTime(_Symbol,f.tf,0)!=bar || now-bar>60) { Report("Stale quote or entry window expired"); return; }
@@ -543,11 +569,15 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
    if(!ObserveOnly() && !UpdateSafety(now,equity)) return;
    if(ObserveOnly()) { equityAtOpen=equity; peakEquity=equity; }
    double allowed=RemainingBudget(equity,equityAtOpen,peakEquity,existing,RiskPerTradePct);
+   if(StrategyMode>=5) allowed=RangeBudget(allowed,committed,count,RangeSlots);
    if(allowed<=0) { Report("No remaining risk budget."); return; }
    double entry=side>0 ? q.ask : q.bid;
    double stop=PriceGrid(StrategyMode>=5?rangeStop:entry-side*2*atr,side<0);
    double target=PriceGrid(entry+side*2*MathAbs(entry-stop),side>0);
    double mark=side>0 ? q.bid : q.ask;
+   double clearance=StrategyMode>=5?RangeClearance(MinDistance(),spread,MaxDeviationPoints*_Point):MinDistance();
+   if(StrategyMode>=5 && side*(mark-stop)<clearance)
+   { Report("Stop inside broker safety buffer. Skipped."); return; }
    if(stop<=0 || target<=0 || side*(mark-stop)<MinDistance() ||
       side*(target-mark)<MinDistance()) { Report("Invalid stop distance."); return; }
    double slip=MaxDeviationPoints*_Point,pnl=0;
@@ -587,16 +617,36 @@ void Enter(Frame &f,datetime bar,int side,double atr,double lastClose,int which)
    string message=StringFormat("%s %s %s %.8f lots SL %.*f TP %.*f, budget %.2f",
       _Symbol,label,side>0?"BUY":"SELL",lots,_Digits,stop,_Digits,target,allowed);
    if(ObserveOnly()) { rejects--; Report("Signal only "+message); return; }
-   if(!CanSend() || !broker.SetTypeFillingBySymbol(_Symbol) || PositionSelect(_Symbol)) { Report("Permissions, execution policy or open position"); return; }
+   if(!CanSend() || !broker.SetTypeFillingBySymbol(_Symbol) || (!MultiRange() && PositionSelect(_Symbol))) { Report("Permissions, execution policy or open position"); return; }
 
+   if(StrategyMode>=5)
+   {
+      MqlTradeRequest req={};
+      MqlTradeCheckResult check={};
+      req.action=TRADE_ACTION_DEAL; req.magic=eaMagic; req.symbol=_Symbol;
+      req.price=entry; req.sl=stop; req.tp=target; req.volume=lots; req.type=type;
+      req.deviation=MaxDeviationPoints; req.comment=label;
+      req.type_filling=(SymbolInfoInteger(_Symbol,SYMBOL_FILLING_MODE)&SYMBOL_FILLING_FOK)!=0?
+         ORDER_FILLING_FOK:ORDER_FILLING_IOC;
+      if(!OrderCheck(req,check) || (check.retcode!=0 && check.retcode!=TRADE_RETCODE_DONE))
+      { Report(StringFormat("Preflight rejected %u %s",check.retcode,check.comment)); return; }
+      MqlTick latest;
+      if(!FreshTick(_Symbol,TimeCurrent(),latest) || latest.ask!=q.ask || latest.bid!=q.bid ||
+         side*(target-mark)<clearance || TimeCurrent()-bar>60)
+      { Report("Price or stop constraints changed. Skipped."); return; }
+   }
    // Consume before send. Never blindly resubmit an ambiguous transaction.
    string key="b"+IntegerToString((long)eaMagic)+"."+IntegerToString((int)f.tf)+"."+_Symbol;
+   if(StrategyMode>=5) key="rb."+_Symbol;
    if(GlobalVariableCheck(scope+key) && GlobalVariableGet(scope+key)>=bar) { Report("Duplicate entry blocked"); return; }
    if(!Store(key,(double)bar)) return;
    GlobalVariablesFlush();
    bool sent=broker.PositionOpen(_Symbol,type,lots,entry,stop,target,label);
    bool ok=Accepted(sent,"Entry");
-   if(!ok || broker.ResultDeal()==0 || !PositionSelect(_Symbol) ||
+   if(broker.ResultRetcode()==TRADE_RETCODE_INVALID_STOPS)
+   { Report("Broker rejected stops 10016. No retry. "+message); return; }
+   if(!ok || broker.ResultDeal()==0 || broker.ResultOrder()==0 ||
+      !PositionSelectByTicket(broker.ResultOrder()) || PositionGetString(POSITION_SYMBOL)!=_Symbol ||
       (ulong)PositionGetInteger(POSITION_MAGIC)!=eaMagic ||
       PositionGetDouble(POSITION_SL)<=0 || PositionGetDouble(POSITION_TP)<=0)
    {
@@ -634,6 +684,7 @@ void Evaluate(Frame &f,datetime now)
    rejects++;
    sampled=false;
    fees=FeeRate(_Symbol);
+   if(StrategyMode>=5 && fees<CostReservePerLot) { fees=CostReservePerLot; sampled=false; }
    MqlTick quote;
    fit="No current quote";
    if(FreshTick(_Symbol,now,quote))
@@ -700,7 +751,7 @@ int OnInit()
       quarterHandle=iMA(_Symbol,PERIOD_M15,50,0,MODE_EMA,PRICE_CLOSE);
       if(quarterHandle==INVALID_HANDLE) return INIT_FAILED;
    }
-   if(StrategyMode<0 || StrategyMode>10 || RiskPerTradePct<=0 || RiskPerTradePct>0.10 || CostReservePerLot<0 ||
+   if(RangeSlots<1 || RangeSlots>3 || StrategyMode<0 || StrategyMode>10 || RiskPerTradePct<=0 || RiskPerTradePct>0.10 || CostReservePerLot<0 ||
       MaxDeviationPoints<0 || MaxDeviationPoints>100 || ExtraSpreadPointsCap<0 ||
       StartHour<0 || EndHour>24 || EndHour<=StartHour || NewsWindowMinutes<1 ||
       NewsWindowMinutes>240 || (!shortIndex && SignalTimeframe!=PERIOD_M15 && SignalTimeframe!=PERIOD_H1))
@@ -722,6 +773,7 @@ int OnInit()
    if(BOT==CROSSOVER && !InitFrame(secondFrame,PERIOD_H1,PERIOD_H4)) return INIT_FAILED;
    if((!tester || MQLInfoInteger(MQL_VISUAL_MODE)) && !EventSetTimer(2)) return INIT_FAILED;
    if(tester && !synthetic) Print("Tester has no calendar. News filter bypassed.");
+   if(StrategyMode>=5) Print("Range slots ",RangeSlots," shared USD 2, guarded stops");
    Print(DualRange()?"Ready 3R M15+M5 ":StrategyMode>=5?"Ready 3R ":"Ready ",_Symbol," ID ",eaMagic," risk state ",scope," signals only ",ObserveOnly());
    return INIT_SUCCEEDED;
 }
@@ -754,12 +806,20 @@ bool Monitor(datetime now)
 void OnTimer()
 {
    if(!tester) Monitor(TimeCurrent());
+   string slots="";
+   if(StrategyMode>=5)
+   {
+      int used=0;
+      for(int i=PositionsTotal()-1;i>=0;i--)
+         if(PositionGetTicket(i)!=0 && StringFind(PositionGetString(POSITION_SYMBOL),"Range Break ")==0) used++;
+      slots=StringFormat("   Positions %d/%d | $2 shared",used,RangeSlots);
+   }
    Comment("V4  |  ",_Symbol,"  ",DualRange()?"M15 + M5":BOT==CROSSOVER?"M15 + H1":EnumToString(mainFrame.tf),"  |  ",tester?"TEST":ObserveOnly()?"WATCH ONLY":"DEMO",
       "\nMarket   ",regime,"    Checked   ",TimeToString(checkedAt),
       "\nSetup   ",decision,"    Mode ",StrategyMode,
       "\nStatus   ",TerminalInfoInteger(TERMINAL_CONNECTED)?panelMessage:"Disconnected",
       "\nEquity $",DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY),2),
-      "    Risk up to $2   Daily stop up to $10   Peak stop 5%",
+      StrategyMode>=5?slots:"    Risk up to $2","   Daily stop $10   Peak stop 5%",
       "\nDay equity change   ",ObserveOnly()?"Watch only":DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY)-equityAtOpen,2),
       "    Daily goal $10 (no cap)","\n",Ledger(),"\n",fit);
 }
@@ -768,7 +828,7 @@ void OnTick()
 {
    datetime now=TimeCurrent();
    if(!Monitor(now)) return;
-   if(PositionSelect(_Symbol)) { if(StringFind(panelMessage,"unconfirmed")<0) Report("Position open - new entries blocked"); return; }
+   if(!MultiRange() && PositionSelect(_Symbol)) { if(StringFind(panelMessage,"unconfirmed")<0) Report("Position open - new entries blocked"); return; }
    Evaluate(mainFrame,now);
-   if((BOT==CROSSOVER || DualRange()) && !PositionSelect(_Symbol) && stopped==0) Evaluate(secondFrame,now);
+   if((BOT==CROSSOVER || DualRange()) && (MultiRange() || !PositionSelect(_Symbol)) && stopped==0) Evaluate(secondFrame,now);
 }

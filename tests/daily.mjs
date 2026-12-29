@@ -13,7 +13,7 @@ const js = source.slice(source.indexOf('#define STRUCTURE ')).replace('int selec
   .replace(/\bwhich\s*=(?!=)/g, 'which.id=')
   .replace(/\b(int|double|bool) /g, 'let ');
 
-export const api = runInNewContext(js + '\n({ExtraRange,RangeGross,RangeSignal,FilterIndex,IndexEntry,IndexStop,SmallMove,DollarStop,Candidate,MarketState,RemainingBudget,HaltLevel,NeedsExitCheck,ExitVerified,RoundLots,ImprovedStop,NearLevel,PriorATR,NecklineBreak,SelectSetup})',
+export const api = runInNewContext(js + '\n({RangeBudget,RangeClearance,ExtraRange,RangeGross,RangeSignal,FilterIndex,IndexEntry,IndexStop,SmallMove,DollarStop,Candidate,MarketState,RemainingBudget,HaltLevel,NeedsExitCheck,ExitVerified,RoundLots,ImprovedStop,NearLevel,PriorATR,NecklineBreak,SelectSetup})',
   { MathMax: Math.max, MathMin: Math.min, MathAbs: Math.abs, MathFloor: Math.floor },
   { timeout: 1000, contextCodeGeneration: { strings: false, wasm: false } });
 
@@ -22,6 +22,7 @@ export function signal(bars, bot, trend, fast, slow) {
   const side = api.SelectSetup(bars, bot, trend, fast, slow, api.PriorATR(bars), which);
   return side ? side * which.id : 0;
 }
+
 
 
 

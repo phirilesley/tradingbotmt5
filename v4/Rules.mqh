@@ -360,3 +360,17 @@ int ExtraRange(BAR_SET,double atr,int mode)
    }
    return 0;
 }
+
+// Split only the remaining combined risk. Never count unrealized gains as credit.
+double RangeBudget(double available,double committed,int count,int slots)
+{
+   if(count<0 || count>=slots || slots<1 || slots>3 || committed<0 || available<=0) return 0;
+   double room=MathMax(0.0,2.0-committed);
+   double share=slots-count==3?0.60:slots-count==2?0.55:1.0;
+   return MathMin(available,room*share);
+}
+
+double RangeClearance(double minimum,double spread,double slip)
+{
+   return minimum+MathMax(spread,2*slip);
+}

@@ -122,3 +122,24 @@ test('Range alternatives distinguish near touches, trend and retest in both dire
   h[1].close=110;
   assert.equal(api.ExtraRange(h,2,9),0);
 });
+
+test('Range entries split one budget and stop at three tickets',()=>{
+  assert.equal(api.RangeBudget(2,0,0,3),1.2);
+  assert.ok(Math.abs(api.RangeBudget(2,1.2,1,3)-.44)<1e-9);
+  assert.ok(Math.abs(api.RangeBudget(2,1.64,2,3)-.36)<1e-9);
+  assert.equal(api.RangeBudget(2,0,3,3),0);
+  assert.equal(api.RangeBudget(2,2.1,1,3),0);
+  assert.equal(api.RangeBudget(.06,.1,1,3),.06);
+  assert.equal(api.RangeBudget(2,0,0,1),2);
+  for(let i=0;i<=200;i++)for(let n=1;n<=2;n++){
+    const used=i/100;
+    assert.ok(api.RangeBudget(2,used,n,3)+used<=2.0000001);
+  }
+});
+test('09:15 rejected stop fails buffered distance on both sides',()=>{
+  const min=api.RangeClearance(6.7,1,1);
+  assert.ok(70117-70109.2<min);
+  assert.ok(70125.8-70118<min);
+  assert.ok(69698.5-69674.8>min);
+  assert.ok(api.RangeClearance(6.7,3,1)>min);
+});
